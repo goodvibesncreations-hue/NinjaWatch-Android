@@ -57,6 +57,7 @@ class ScanService : Service() {
     private var locMgr: LocationManager? = null
     private var bleOn = false
     private var extended = true
+    private var bleStartedAt = 0L
     private var receiversOn = false
     private var noteId = 100
     private val alertListener: (AlertEvent) -> Unit = { e -> notifyAlert(e.head, e.sub, e.det.type.color) }
@@ -159,7 +160,7 @@ class ScanService : Service() {
         // drones broadcast on both.
         if (extended && a.isLeExtendedAdvertisingSupported) b.setLegacy(false).setPhy(ScanSettings.PHY_LE_ALL_SUPPORTED)
         try {
-            s.startScan(null, b.build(), bleCallback); bleOn = true
+            s.startScan(null, b.build(), bleCallback); bleOn = true; bleStartedAt = System.currentTimeMillis()
             Engine.bleState = if (extended && a.isLeExtendedAdvertisingSupported) "scanning (extended)" else "scanning"
         } catch (e: Exception) { Engine.bleState = "could not start: ${e.javaClass.simpleName}" }
     }
@@ -179,6 +180,11 @@ class ScanService : Service() {
             if (!Engine.scanning) return
             tickN++
             if (!bleOn) startBle()
+            // Some radios accept the extended scan and then report nothing: after
+            // 20 silent seconds, start again in basic mode.
+            if (bleOn && extended && Engine.scansBle == 0L && System.currentTimeMillis() - bleStartedAt > 20_000) {
+                stopBle(); extended = false; startBle()
+            }
             // WiFi: Android lets an app scan four times in two minutes, so every
             // 30 seconds -- faster with scan throttling off in Developer options.
             if ((tickN % 3 == 1 || !throttled()) && has(this@ScanService, Manifest.permission.ACCESS_FINE_LOCATION)) {
