@@ -275,6 +275,19 @@ private fun MainActivity.wardrivePage(): View {
     val token = EditText(this).apply { hint = "API token"; setText(p.getString("wigle_token", "")); setTextColor(Color.WHITE); setHintTextColor(0xFF777777.toInt())
         inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD }
     v.addView(name); v.addView(token)
+    // Saved as they are typed, and with SAVE: before this they were only kept
+    // when a file was uploaded, so with no files yet they were never kept.
+    fun keep() { p.edit().putString("wigle_name", name.text.toString().trim()).putString("wigle_token", token.text.toString().trim()).apply() }
+    val watcher = object : android.text.TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        override fun afterTextChanged(s: android.text.Editable?) { keep() }
+    }
+    name.addTextChangedListener(watcher); token.addTextChangedListener(watcher)
+    v.addView(btn("SAVE WIGLE KEY", MainActivity.YELLOW) {
+        keep()
+        toast(if (name.text.isNotBlank() && token.text.isNotBlank()) "WiGLE key saved" else "Fill in both the API name and the token")
+    })
     v.addView(tv("\nFILES", 14f, MainActivity.CYAN, true))
     for (f in Wardrive.files().take(14)) {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
