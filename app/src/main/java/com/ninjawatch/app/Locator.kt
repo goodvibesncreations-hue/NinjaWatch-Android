@@ -35,6 +35,8 @@ object Locator {
             cur.provider == "manual") {
             Engine.location = l
             Cams.onLocation(l)
+            Power.onLocation(l)
+            Trail.onLocation(l)
             state = "${l.provider?.uppercase() ?: "?"} fix, ±${l.accuracy.toInt()} m"
             Engine.changed()
         }

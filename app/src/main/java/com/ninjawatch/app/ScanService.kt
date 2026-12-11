@@ -71,6 +71,8 @@ class ScanService : Service() {
         Wardrive.init(this)
         Squad.init(this)
         Cams.init(this)
+        Tail.init(this)
+        Trail.init(this)
         channels()
         bt = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
         wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
@@ -108,6 +110,10 @@ class ScanService : Service() {
         main.post(cycle)
         Squad.onMessage = { from, text -> notifyAlert("💬 $from", text, 0xFF01CDFE.toInt()) }
         Squad.start()
+        Tail.onAlert = { h, sub ->
+            notifyAlert("👣 $h", sub, 0xFFFF71CE.toInt())
+            if (Squad.on && Squad.sendAlerts) Squad.send("TAIL " + sub, log = false)
+        }
         Cams.onWarn = { h, sub ->
             notifyAlert("📷 $h", sub, 0xFFFF2A6D.toInt())
             if (Squad.on && Squad.sendAlerts) Squad.send("CAMERA AHEAD " + sub, log = false)
@@ -126,7 +132,8 @@ class ScanService : Service() {
         stopBle()
         if (receiversOn) { try { unregisterReceiver(receiver) } catch (e: Exception) { } ; receiversOn = false }
         Locator.stop()
-        Squad.stop(); Squad.onMessage = null; Cams.onWarn = null
+        Squad.stop(); Squad.onMessage = null; Cams.onWarn = null; Tail.onAlert = null
+        Tail.save(); Trail.save()
         Sky.stop(); Sky.onAlert = null
         Engine.changed()
     }
@@ -159,6 +166,8 @@ class ScanService : Service() {
         if (m != null) Engine.report(r.device.address, "BLE", m, r.rssi)
     }
 
+    private var saverOn = false
+
     @SuppressLint("MissingPermission")
     private fun startBle() {
         if (bleOn) return
@@ -166,7 +175,7 @@ class ScanService : Service() {
         if (!a.isEnabled) { Engine.bleState = "Bluetooth is off"; return }
         if (Build.VERSION.SDK_INT >= 31 && !has(this, Manifest.permission.BLUETOOTH_SCAN)) { Engine.bleState = "no Nearby devices permission"; return }
         val s = a.bluetoothLeScanner ?: run { Engine.bleState = "scanner not ready"; return }
-        val b = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+        val b = ScanSettings.Builder().setScanMode(if (saverOn) ScanSettings.SCAN_MODE_BALANCED else ScanSettings.SCAN_MODE_LOW_LATENCY)
         // Extended adverts and the long-range PHY where the radio has them: Remote ID
         // drones broadcast on both.
         if (extended && a.isLeExtendedAdvertisingSupported) b.setLegacy(false).setPhy(ScanSettings.PHY_LE_ALL_SUPPORTED)
@@ -190,6 +199,9 @@ class ScanService : Service() {
         override fun run() {
             if (!Engine.scanning) return
             tickN++
+            // Battery saver: switch the Bluetooth scan's pace when it changes.
+            val sv = Power.saving()
+            if (sv != saverOn) { saverOn = sv; if (bleOn) { stopBle(); startBle() } }
             if (!bleOn) startBle()
             // Some radios accept the extended scan and then report nothing: after
             // 20 silent seconds, start again in basic mode.
@@ -198,12 +210,12 @@ class ScanService : Service() {
             }
             // WiFi: Android lets an app scan four times in two minutes, so every
             // 30 seconds -- faster with scan throttling off in Developer options.
-            if ((tickN % 3 == 1 || !throttled()) && has(this@ScanService, Manifest.permission.ACCESS_FINE_LOCATION)) {
+            if ((if (saverOn) tickN % 12 == 1 else (tickN % 3 == 1 || !throttled())) && has(this@ScanService, Manifest.permission.ACCESS_FINE_LOCATION)) {
                 wifiScanNow()
             }
             // Classic discovery for skimmers once a minute; it pauses BLE results
             // for about twelve seconds while it runs.
-            if (tickN % 6 == 3) {
+            if (if (saverOn) tickN % 30 == 3 else tickN % 6 == 3) {
                 val a = bt
                 if (a != null && a.isEnabled && (Build.VERSION.SDK_INT < 31 || has(this@ScanService, Manifest.permission.BLUETOOTH_SCAN))) {
                     try { if (!a.isDiscovering) a.startDiscovery() } catch (e: Exception) { }

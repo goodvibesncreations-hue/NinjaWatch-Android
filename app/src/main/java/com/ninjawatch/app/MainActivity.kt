@@ -45,6 +45,7 @@ class MainActivity : Activity() {
         const val REQ_PERMS = 1
         const val REQ_EXPORT_CSV = 2
         const val REQ_EXPORT_JSON = 3
+        const val REQ_EXPORT_KML = 5
     }
 
     internal val main = Handler(Looper.getMainLooper())
@@ -89,6 +90,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Engine.init(this)
+        Tail.init(this); Trail.init(this); Cams.init(this)
         try { BuildConfigLite.VERSION = packageManager.getPackageInfo(packageName, 0).versionName ?: "1" } catch (e: Exception) { }
         window.statusBarColor = BG
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -346,6 +348,8 @@ class MainActivity : Activity() {
         sb.append("Address: ${Engine.showMac(d.mac)}\nHeard over: ${d.source}\nConfidence: ${d.conf.label} (~${d.conf.pct}%)\n")
         sb.append("Signal: ${d.rssi} dBm now, ${d.bestRssi} dBm closest\nSeen ${d.hits} times, first ${ago(d.firstSeen)}, last ${ago(d.lastSeen)}\n")
         if (d.cells.size > 1) sb.append("Seen in ${d.cells.size} different places\n")
+        Tail.level(d.source, d.mac, false)?.let { t -> if (t.anchors.size >= 2) sb.append("TAIL CHECK: ${Tail.LEVEL_NAMES[t.level]} · ${t.evidence()}\n") }
+        Tail.whyKnown(Tail.idOf(d.source, d.mac))?.let { sb.append("Known device ($it): no alerts.\n") }
         if (d.owner == Owner.AWAY) sb.append("This tracker says it is AWAY from its owner.\n")
         if (d.owner == Owner.WITH) sb.append("This tracker says its owner is nearby.\n")
         if (dr != null) {
@@ -372,6 +376,9 @@ class MainActivity : Activity() {
             val la = if (dr.haveLoc) dr.lat else dr.opLat; val lo = if (dr.haveLoc) dr.lon else dr.opLon
             try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:$la,$lo?q=$la,$lo(Drone)"))) } catch (e: Exception) { }
         }
+        if (!d.lat.isNaN()) act("ON MAP", CYAN) { mapFocus = doubleArrayOf(d.lat, d.lon); show(21) }
+        if ((d.type == DType.FLOCK || d.type == DType.ALPR) && !d.lat.isNaN()) act("REPORT CAMERA", PINK) { reportCamera(d) }
+        if (Tail.whyKnown(Tail.idOf(d.source, d.mac)) == null) act("IT'S MINE", 0xFF888888.toInt()) { Tail.markMine(Tail.idOf(d.source, d.mac)); toast("Marked as yours: no more alerts for it") }
         act("MUTE", 0xFF888888.toInt()) { Engine.setMuted(d.key, true); synchronized(Engine) { Engine.dets.remove(d.key) }; Engine.changed() }
         dlg.show()
     }
@@ -480,6 +487,13 @@ class MainActivity : Activity() {
         }
         v.addView(grid)
         note(Ninjas.ALL[Engine.ninja.coerceIn(0, 6)].let { "${it.name}: ${it.about}" })
+
+        head("BATTERY SAVER")
+        note("AUTO scans at full speed while you're moving and slows down after 5 minutes in one place. Slower: Bluetooth in balanced mode, WiFi every 2 minutes, classic Bluetooth every 5.")
+        val prow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (m in Power.MODES) prow.addView(btn(m, if (Power.mode == m) PINK else CYAN) { Power.mode = m; show(4) }, lp(0, WRAP, 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
+        v.addView(prow)
+        note(Power.describe())
 
         head("ALERTS")
         v.addView(CheckBox(this).apply { text = "Vibrate on alerts"; setTextColor(Color.WHITE); isChecked = Engine.vibrate; setOnCheckedChangeListener { _, c -> Engine.vibrate = c } })
@@ -654,7 +668,7 @@ class MainActivity : Activity() {
         main.postDelayed({ refresh() }, 800)
     }
 
-    private fun export(req: Int, name: String, mime: String) {
+    internal fun export(req: Int, name: String, mime: String) {
         val i = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime).putExtra(Intent.EXTRA_TITLE, name)
         try { startActivityForResult(i, req) } catch (e: Exception) { toast("No file app to save with") }
     }
@@ -665,7 +679,7 @@ class MainActivity : Activity() {
         if (requestCode == Sdr.REQ) { Sdr.onResult(resultCode, data); return }
         val uri = data?.data ?: return
         if (resultCode != RESULT_OK) return
-        val text = if (requestCode == REQ_EXPORT_CSV) Engine.exportCsv() else Engine.exportJson()
+        val text = when (requestCode) { REQ_EXPORT_CSV -> Engine.exportCsv(); REQ_EXPORT_KML -> Tail.kml(); else -> Engine.exportJson() }
         try {
             contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) }
             toast("Saved")

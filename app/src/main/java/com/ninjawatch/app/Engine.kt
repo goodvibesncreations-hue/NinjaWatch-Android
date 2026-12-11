@@ -101,6 +101,7 @@ object Engine {
         if (name.isNotEmpty()) r.name = name
         r.rssi = rssi; r.last = System.currentTimeMillis(); r.count++
         if (what.isNotEmpty()) r.what = what
+        if (what != "NinjaWatch") Tail.seen(src, mac, name.ifEmpty { what }, rssi, matched)
         if (raw.size > 400) {
             val cut = System.currentTimeMillis() - 120_000
             raw.values.removeAll { it.last < cut }
@@ -212,7 +213,7 @@ object Engine {
         val today = dayNumber(now)
         val wasRegular = d.regular() != null
         d.days.add(today)
-        if (!wasRegular && d.regular() != null)
+        if (!wasRegular && d.regular() != null && !Tail.isKnown(Tail.idOf(source, mac)))
             alert(AlertEvent(d, "NEW REGULAR", "${d.type.label} ${d.vendor} is now ${d.regular()}, a neighbour: seen on ${d.days.size} days"))
         noteCollected(d.type, now)
         if (m.owner != Owner.NONE) d.owner = m.owner
@@ -227,15 +228,21 @@ object Engine {
         }
         location?.let { l ->
             d.lat = l.latitude; d.lon = l.longitude
-            val grew = d.cells.add(cellOf(l))
-            // A tracker seen in three different places, half a kilometre apart
-            // or more, is travelling with you.
-            if (grew && !d.following && d.type in trackerTypes && d.owner != Owner.WITH && d.cells.size >= 3) {
+            d.cells.add(cellOf(l))
+        }
+        // TAIL CHECK's evidence: trackers alert at POSSIBLE, anything else at
+        // the level set on the TAIL CHECK page.
+        val known = Tail.isKnown(Tail.idOf(source, mac))
+        val tracker = d.type in trackerTypes
+        Tail.level(source, mac, tracker)?.let { t ->
+            val need = if (tracker) Tail.POSSIBLE else Tail.alertLevel
+            if (!known && !d.following && d.owner != Owner.WITH && need != 0 && t.level >= need) {
                 d.following = true
-                alert(AlertEvent(d, if (d.type == DType.TPMS) "SAME CAR, ${d.cells.size} PLACES" else "MAY BE FOLLOWING YOU",
-                    if (d.type == DType.TPMS) "Tire sensor ${d.name} heard in ${d.cells.size} places with you" else "${d.type.label} seen in ${d.cells.size} places with you"))
+                alert(AlertEvent(d, if (d.type == DType.TPMS) "SAME CAR, ${t.anchors.size} PLACES" else "MAY BE FOLLOWING YOU",
+                    (if (d.type == DType.TPMS) "Tire sensor ${d.name}" else "${d.type.label} ${d.vendor}") + " · " + Tail.LEVEL_NAMES[t.level] + ": " + t.evidence()))
             }
         }
+        if (known) { queueSave(); changed(); return d }
         if (isNew && alertsOn(d.type) && !quietHours()) alert(AlertEvent(d, d.type.label, d.vendor + if (d.name.isNotEmpty() && d.name != d.vendor) " · " + d.name else ""))
         else if (wasAway && watched(key)) alert(AlertEvent(d, "WATCHED DEVICE IS BACK", d.type.label + " · " + d.vendor))
         queueSave()

@@ -33,6 +33,9 @@ fun MainActivity.morePage(): View {
         Triple("SDR RADIO", 18, "Tire sensors and planes from a USB stick"),
         Triple("CYD LINK", 19, "Messages and alerts with your CYD"),
         Triple("CAMERA MAP", 20, "Mapped plate cameras near you, with warnings"),
+        Triple("MAP", 21, "Street map: your route, catches, cameras, tails"),
+        Triple("TAIL CHECK", 22, "Anything that keeps turning up where you go"),
+        Triple("HOME ZONES", 23, "Quiet your own and your neighbours' devices"),
     )
     for ((name, id, about) in items) {
         val b = btn("$name\n$about", if (id == 11) MainActivity.PINK else MainActivity.CYAN) {
@@ -57,6 +60,9 @@ fun MainActivity.extraPage(id: Int): View = when (id) {
     18 -> radioPage()
     19 -> linkPage()
     20 -> camPage()
+    21 -> mapPage()
+    22 -> tailPage()
+    23 -> zonesPage()
     else -> morePage()
 }
 
@@ -531,4 +537,188 @@ private fun MainActivity.camPage(): View {
     Cams.onChange = { if (page == 20) upd() }
     if (Engine.location != null && (Cams.fetchedAt == 0L)) Cams.refreshNow()
     val sc = ScrollView(this); sc.addView(v); return sc
+}
+
+// Where the MAP page opens next: set by ON MAP buttons.
+internal var mapFocus: DoubleArray? = null
+
+// ---- MAP: a street map with everything on it -----------------------------------------------
+private fun MainActivity.mapPage(): View {
+    Cams.init(this); Tail.init(this); Trail.init(this)
+    val v = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(6), dp(8), dp(8)) }
+    backBar("MAP", v)
+    val map = MapView(this)
+    val prefs = Engine.prefs()
+    map.showRoute = prefs.getBoolean("map_route", true); map.showCams = prefs.getBoolean("map_cams", true)
+    map.showDets = prefs.getBoolean("map_dets", true); map.showTails = prefs.getBoolean("map_tails", true)
+    map.zoom = prefs.getFloat("map_zoom", 15f).toDouble()
+    mapFocus?.let { map.follow = false; map.centerOn(it[0], it[1], 17.0); mapFocus = null }
+        ?: Engine.location?.let { map.centerOn(it.latitude, it.longitude) }
+    val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+    fun chip(label: String, key: String, get: () -> Boolean, set: (Boolean) -> Unit) {
+        val b = btn("") {}
+        fun upd() { b.text = (if (get()) "● " else "○ ") + label }
+        b.setOnClickListener { set(!get()); prefs.edit().putBoolean(key, get()).apply(); upd(); map.invalidate() }
+        upd(); row.addView(b, lp(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+    }
+    row.addView(btn("◎ ME", MainActivity.GREEN) { map.follow = true; map.invalidate() }, lp(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+    chip("ROUTE", "map_route", { map.showRoute }) { map.showRoute = it }
+    chip("CAMS", "map_cams", { map.showCams }) { map.showCams = it }
+    chip("FINDS", "map_dets", { map.showDets }) { map.showDets = it }
+    chip("TAILS", "map_tails", { map.showTails }) { map.showTails = it }
+    v.addView(row)
+    v.addView(map, lp(MATCH, 0, 1f).apply { setMargins(0, dp(6), 0, dp(6)) })
+    val info = tv("Tap a dot. Green: you and your route (2 days). Red squares: mapped cameras. Coloured dots: today's catches. Pink: possible tails.", 13f, 0xFFBBBBBB.toInt())
+    v.addView(info)
+    map.onTap = { s -> if (s.isNotEmpty()) { info.text = s; info.setTextColor(Color.WHITE) } }
+    extraRefresh = { map.invalidate(); prefs.edit().putFloat("map_zoom", map.zoom.toFloat()).apply() }
+    if (Engine.location != null && Cams.fetchedAt == 0L) Cams.refreshNow()
+    return v
+}
+
+// ---- TAIL CHECK -------------------------------------------------------------------------
+private fun MainActivity.tailPage(): View {
+    Tail.init(this)
+    val v = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(16)) }
+    backBar("TAIL CHECK", v)
+    val grey = 0xFFBBBBBB.toInt()
+    v.addView(tv("Watches every device that keeps its address (WiFi hotspots, car WiFi, headphones, trackers, tire sensors) for one that turns up in different places with you. Phones that change their Bluetooth address can't be followed and are skipped. Places inside your HOME ZONES don't count.", 13f, grey).apply { setPadding(0, dp(6), 0, dp(6)) })
+    v.addView(tv("POSSIBLE: 3 places over 10+ minutes.  LIKELY: 4 places over 20+ minutes, 1 mile apart.  STRONG: 5 places over 30+ minutes, 2 miles apart, and it left and came back.", 12f, grey))
+    v.addView(tv("\nALERT ME AT", 14f, MainActivity.CYAN, true))
+    val lrow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+    v.addView(lrow)
+    fun levels() {
+        lrow.removeAllViews()
+        listOf("OFF" to 0, "POSSIBLE" to 1, "LIKELY" to 2, "STRONG" to 3).forEach { (n, lv) ->
+            lrow.addView(btn(n, if (Tail.alertLevel == lv) MainActivity.PINK else MainActivity.CYAN) { Tail.alertLevel = lv; levels() },
+                lp(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        }
+    }
+    levels()
+    v.addView(tv("Trackers and tire sensors always alert at POSSIBLE. Your own things (your car's WiFi, your headphones) will show up here: tap IT'S MINE.", 12f, grey))
+    val brow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+    brow.addView(btn("IGNORE EVERYTHING HERE NOW", MainActivity.YELLOW) {
+        AlertDialog.Builder(this).setMessage("Mark every device heard in the last minute as known? They won't count for TAIL CHECK or sound alerts. Good for your own car, your house, your office. Trackers near you now are included.")
+            .setPositiveButton("IGNORE THEM") { _, _ -> toast("${Tail.snapshot()} devices marked as known") }.setNegativeButton("CANCEL", null).show()
+    }, lp(0, WRAP, 1f))
+    brow.addView(btn("EXPORT KML") { this.export(MainActivity.REQ_EXPORT_KML, "ninjawatch-tails.kml", "application/vnd.google-earth.kml+xml") }, lp(WRAP, WRAP).apply { setMargins(dp(6), 0, 0, 0) })
+    v.addView(brow)
+    val status = tv("", 13f, MainActivity.GREEN)
+    v.addView(status)
+    v.addView(tv("\nSUSPECTS", 14f, MainActivity.CYAN, true))
+    val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    v.addView(list)
+    val f = SimpleDateFormat("MMM d HH:mm", Locale.getDefault())
+    fun upd() {
+        val sus = Tail.suspects()
+        val two = synchronized(Tail) { Tail.tracks.values.count { it.anchors.size >= 2 } }
+        status.text = "Watching ${synchronized(Tail) { Tail.tracks.size }} devices; $two heard in 2+ places. ${Tail.knownCount()} known." +
+            (Tail.zoneAt(Engine.location)?.let { "\nYou're in zone ${it.name}: nothing here counts." } ?: "") +
+            (if (Engine.location == null) "\nNo location yet: TAIL CHECK needs it." else "")
+        list.removeAllViews()
+        if (sus.isEmpty()) list.addView(tv("Nothing has followed you. It takes at least 10 minutes and three places to see one.", 13f, Color.WHITE))
+        for (t in sus.take(40)) {
+            val col = when (t.level) { 3 -> 0xFFFF2A6D.toInt(); 2 -> 0xFFFF71CE.toInt(); else -> MainActivity.YELLOW }
+            val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(6), dp(8), dp(6)) }
+            box.addView(tv("${Tail.LEVEL_NAMES[t.level]}  ${Engine.showName(t.label.ifEmpty { "(no name)" })}", 15f, col, true))
+            box.addView(tv("${t.src} ${Engine.showMac(t.id.substringAfter(':'))} · ${t.evidence()} · last ${f.format(Date(t.last))}", 12f, Color.WHITE))
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            r.addView(btn("ON MAP") { t.anchors.lastOrNull()?.let { mapFocus = doubleArrayOf(it[0], it[1]) }; show(21) })
+            r.addView(btn("IT'S MINE", 0xFF888888.toInt()) { Tail.markMine(t.id); upd() }, lp(WRAP, WRAP).apply { setMargins(dp(6), 0, 0, 0) })
+            r.addView(btn("CLEAR", 0xFF888888.toInt()) { Tail.clearTrack(t.id); upd() }, lp(WRAP, WRAP).apply { setMargins(dp(6), 0, 0, 0) })
+            box.addView(r)
+            list.addView(box, lp(MATCH, WRAP).apply { setMargins(0, dp(4), 0, dp(4)) })
+        }
+    }
+    upd()
+    var n = 0
+    extraRefresh = { if (++n % 5 == 0) upd() }
+    val sc = ScrollView(this); sc.addView(v); return sc
+}
+
+// ---- HOME ZONES -------------------------------------------------------------------------
+private fun MainActivity.zonesPage(): View {
+    Tail.init(this)
+    val v = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(16)) }
+    backBar("HOME ZONES", v)
+    val grey = 0xFFBBBBBB.toInt()
+    v.addView(tv("Places like home and work, about 650 ft across. Inside one, ordinary devices you hear (your neighbours' WiFi, your TV, your speakers) are learned as known: no alerts about them anywhere, and they never count as a tail. Detections like trackers and cameras are NOT learned automatically, so a tracker planted at home still gets caught; use IGNORE EVERYTHING HERE NOW on TAIL CHECK, or IT'S MINE, for your own.", 13f, grey).apply { setPadding(0, dp(6), 0, dp(6)) })
+    val here = tv("", 14f, MainActivity.GREEN)
+    v.addView(here)
+    val arow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+    fun add(name: String) {
+        val l = Engine.location ?: run { toast("No location yet"); return }
+        if (l.accuracy > 100) { toast("Location is rough (±${l.accuracy.toInt()} m): wait for a better fix"); return }
+        Tail.addZone(name, l); toast("$name zone added"); show(23)
+    }
+    for (n in listOf("HOME", "WORK", "OTHER")) arow.addView(btn("ADD $n HERE", MainActivity.YELLOW) {
+        if (n == "OTHER") {
+            val e = EditText(this).apply { hint = "NAME"; setTextColor(Color.WHITE); filters = arrayOf(android.text.InputFilter.LengthFilter(12), android.text.InputFilter.AllCaps()) }
+            AlertDialog.Builder(this).setTitle("Zone name").setView(e).setPositiveButton("ADD") { _, _ -> add(e.text.toString().trim().ifEmpty { "ZONE" }) }.setNegativeButton("CANCEL", null).show()
+        } else add(n)
+    }, lp(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+    v.addView(arow)
+    v.addView(tv("\nYOUR ZONES", 14f, MainActivity.CYAN, true))
+    if (Tail.zones.isEmpty()) v.addView(tv("None yet. Stand at home and tap ADD HOME HERE.", 13f, Color.WHITE))
+    for (z in ArrayList(Tail.zones)) {
+        val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        r.addView(tv(String.format(Locale.US, "%s  (%.4f, %.4f)", z.name, z.lat, z.lon), 14f, Color.WHITE), lp(0, WRAP, 1f))
+        r.addView(btn("MAP") { mapFocus = doubleArrayOf(z.lat, z.lon); show(21) })
+        r.addView(btn("REMOVE", MainActivity.PINK) { Tail.removeZone(z); show(23) }, lp(WRAP, WRAP).apply { setMargins(dp(6), 0, 0, 0) })
+        v.addView(r)
+    }
+    val known = tv("", 13f, Color.WHITE)
+    v.addView(tv("\nKNOWN DEVICES", 14f, MainActivity.CYAN, true))
+    v.addView(known)
+    v.addView(btn("FORGET ALL KNOWN DEVICES", MainActivity.PINK) {
+        AlertDialog.Builder(this).setMessage("Forget every known device? Zones stay; they'll learn again.")
+            .setPositiveButton("FORGET") { _, _ -> Tail.forgetKnown(); toast("Forgotten") }.setNegativeButton("CANCEL", null).show()
+    })
+    fun upd() {
+        here.text = Tail.zoneAt(Engine.location)?.let { "You're in ${it.name} now: learning the devices around you." }
+            ?: if (Engine.location == null) "Waiting for a location fix." else "You're not in a zone."
+        known.text = "${Tail.knownCount()} devices known (learned in zones, snapshots, or marked yours)."
+    }
+    upd(); extraRefresh = { upd() }
+    val sc = ScrollView(this); sc.addView(v); return sc
+}
+
+// ---- REPORT CAMERA: help put an unmapped camera on OpenStreetMap ------------------------------
+internal fun MainActivity.reportCamera(d: Det) {
+    Cams.init(this)
+    val r = FloatArray(1)
+    val near = Cams.cams.map { c -> android.location.Location.distanceBetween(d.lat, d.lon, c.lat, c.lon, r); c to r[0] }.minByOrNull { it.second }
+    if (near != null && near.second < 150) {
+        AlertDialog.Builder(this).setTitle("Already mapped")
+            .setMessage("There's a mapped camera ${near.second.toInt()} m from where this was heard (${near.first.label()}). It's probably this one, so there's nothing to report.")
+            .setPositiveButton("SHOW ON MAP") { _, _ -> mapFocus = doubleArrayOf(near.first.lat, near.first.lon); show(21) }
+            .setNegativeButton("OK", null).show()
+        return
+    }
+    val maker = if (d.type == DType.FLOCK || d.vendor.contains("Flock", true)) "Flock Safety" else d.vendor
+    val tags = buildString {
+        append("man_made=surveillance\nsurveillance:type=ALPR\nsurveillance=public\nsurveillance:zone=traffic\ncamera:mount=pole\ncamera:type=fixed\n")
+        append("manufacturer=").append(maker).append('\n')
+        if (maker == "Flock Safety") append("manufacturer:wikidata=Q108485435\n")
+        append("camera:direction=")
+    }
+    AlertDialog.Builder(this).setTitle("Report this camera")
+        .setMessage("Bluetooth says a camera is close, not exactly where it is. Only report one you can actually see: OpenStreetMap volunteers remove cameras nobody saw, and fake reports hurt everyone using the map.\n\n" +
+            "1. Find it: usually on a pole facing the road, often with a small solar panel.\n" +
+            "2. Tap OPEN MAP EDITOR. OpenStreetMap opens at this spot and the camera's tags are copied.\n" +
+            "3. Add a point on the pole, switch the tag editor to text view, paste, and fill in camera:direction (the compass direction it faces, like 90 for east).\n\n" +
+            "You need a free OpenStreetMap account. The DeFlock app does the same with fewer steps.")
+        .setPositiveButton("OPEN MAP EDITOR") { _, _ ->
+            val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("ALPR tags", tags))
+            toast("Tags copied")
+            try { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                android.net.Uri.parse(String.format(Locale.US, "https://www.openstreetmap.org/edit?editor=id#map=19/%.6f/%.6f", d.lat, d.lon)))) }
+            catch (e: Exception) { toast("No browser") }
+        }
+        .setNeutralButton("GET DEFLOCK") { _, _ ->
+            try { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("market://search?q=DeFlock"))) }
+            catch (e: Exception) { try { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://deflock.org"))) } catch (e2: Exception) { } }
+        }
+        .setNegativeButton("CANCEL", null).show()
 }
