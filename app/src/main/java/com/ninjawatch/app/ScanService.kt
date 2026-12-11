@@ -164,7 +164,7 @@ class ScanService : Service() {
             if (!bleOn) startBle()
             // WiFi: Android lets an app scan four times in two minutes, so every
             // 30 seconds -- faster with scan throttling off in Developer options.
-            if (tickN % 3 == 1 && has(this@ScanService, Manifest.permission.ACCESS_FINE_LOCATION)) {
+            if ((tickN % 3 == 1 || !throttled()) && has(this@ScanService, Manifest.permission.ACCESS_FINE_LOCATION)) {
                 wifiScanNow()
             }
             // Classic discovery for skimmers once a minute; it pauses BLE results
@@ -193,6 +193,11 @@ class ScanService : Service() {
             }
         }
     }
+
+    // Developer options > Wi-Fi scan throttling. Off: a scan every 10 seconds.
+    private fun throttled(): Boolean = try {
+        android.provider.Settings.Global.getInt(contentResolver, "wifi_scan_throttle_enabled", 1) != 0
+    } catch (e: Exception) { true }
 
     @Suppress("DEPRECATION")
     private fun deviceOf(i: Intent): BluetoothDevice? =
