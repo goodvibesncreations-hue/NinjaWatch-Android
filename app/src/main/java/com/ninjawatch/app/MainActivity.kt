@@ -646,6 +646,7 @@ class MainActivity : Activity() {
     @Deprecated("Activity result API")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == Sdr.REQ) { Sdr.onResult(resultCode, data); return }
         val uri = data?.data ?: return
         if (resultCode != RESULT_OK) return
         val text = if (requestCode == REQ_EXPORT_CSV) Engine.exportCsv() else Engine.exportJson()

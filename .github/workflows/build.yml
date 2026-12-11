@@ -24,6 +24,26 @@ jobs:
       - name: Android SDK licences
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
+      # rtl_433 (GPL-2.0-or-later, github.com/merbanan/rtl_433): the tire-sensor
+      # decoders for the SDR radio, cross-compiled for Android and packed as a
+      # "library" so Android lets the app run it. It reads the radio's samples
+      # from the app on stdin; no USB code of its own.
+      - name: Build rtl_433 for Android
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          echo "NDK=$NDK"
+          git clone --depth 1 --branch 25.12 https://github.com/merbanan/rtl_433 /tmp/rtl_433
+          for ABI in arm64-v8a armeabi-v7a; do
+            cmake -S /tmp/rtl_433 -B /tmp/b-$ABI \
+              -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI=$ABI -DANDROID_PLATFORM=26 -DCMAKE_BUILD_TYPE=Release \
+              -DENABLE_RTLSDR=OFF -DENABLE_SOAPYSDR=OFF -DENABLE_OPENSSL=OFF -DBUILD_TESTING=OFF
+            cmake --build /tmp/b-$ABI --target rtl_433 -j4
+            mkdir -p app/src/main/jniLibs/$ABI
+            cp /tmp/b-$ABI/src/rtl_433 app/src/main/jniLibs/$ABI/librtl433.so
+          done
+          ls -l app/src/main/jniLibs/*/
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"

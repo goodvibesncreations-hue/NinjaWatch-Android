@@ -28,6 +28,9 @@ object Sky {
         var seen = 0L
         var dist = 0.0; var bearing = 0.0
         val trail = ArrayList<DoubleArray>()
+        // From the SDR stick: heard directly, and its CPR halves waiting for a partner.
+        var local = false
+        val cprLat = IntArray(2); val cprLon = IntArray(2); val cprMs = LongArray(2)
         fun name() = if (call.isNotEmpty()) call else if (reg.isNotEmpty()) reg else hex.uppercase()
     }
 
@@ -77,6 +80,12 @@ object Sky {
 
     private fun fetch() {
         Engine.location?.let { homeLat = it.latitude; homeLon = it.longitude }
+        if (Sdr.planesLive()) {
+            // The SDR stick is hearing planes directly: no need for the feed.
+            expire()
+            status = "${aircraft.size} aircraft · heard by your SDR stick (${ModeS.good} messages)"
+            onUpdate?.invoke(); return
+        }
         if (!hasHome()) { status = "Waiting for your location..."; onUpdate?.invoke(); return }
         val nowMs = System.currentTimeMillis()
         if (nowMs < blockedUntil) {
@@ -130,21 +139,30 @@ object Sky {
             a.vr = j.optInt("baro_rate", 0)
             a.squawk = j.optString("squawk")
             a.dbFlags = j.optInt("dbFlags", 0)
-            if (j.has("lat") && j.has("lon")) {
-                val la = j.getDouble("lat"); val lo = j.getDouble("lon")
-                a.lat = la; a.lon = lo; a.hasPos = true
-                val last = a.trail.lastOrNull()
-                if (last == null || distanceNm(last[0], last[1], la, lo) >= 0.15) {
-                    a.trail.add(doubleArrayOf(la, lo))
-                    if (a.trail.size > TRAIL_N) a.trail.removeAt(0)
-                }
-            }
+            if (j.has("lat") && j.has("lon")) place(a, j.getDouble("lat"), j.getDouble("lon"))
             if (j.optString("emergency").let { it.isNotEmpty() && it != "none" } && a.squawk.isEmpty()) a.squawk = "7700"
             derive(a)
         }
         aircraft.values.removeAll { now - it.seen > 45_000 }
         checkAlerts()
     }
+
+    // A new position: the aircraft's own, and a dot on its path when it has moved.
+    fun place(a: Aircraft, la: Double, lo: Double) {
+        a.lat = la; a.lon = lo; a.hasPos = true
+        val last = a.trail.lastOrNull()
+        if (last == null || distanceNm(last[0], last[1], la, lo) >= 0.15) {
+            a.trail.add(doubleArrayOf(la, lo))
+            if (a.trail.size > TRAIL_N) a.trail.removeAt(0)
+        }
+        derive(a)
+    }
+
+    @Synchronized
+    fun reclassify(a: Aircraft) { derive(a); checkAlerts() }
+
+    @Synchronized
+    fun expire() { val now = System.currentTimeMillis(); aircraft.values.removeAll { now - it.seen > 60_000 } }
 
     private fun derive(a: Aircraft) {
         if (a.hasPos && hasHome()) { a.dist = distanceNm(homeLat, homeLon, a.lat, a.lon); a.bearing = bearingDeg(homeLat, homeLon, a.lat, a.lon) }

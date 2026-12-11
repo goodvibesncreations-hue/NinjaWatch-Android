@@ -43,7 +43,12 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
-    lint {
+    // rtl_433 ships as a native "library" (jniLibs/*/librtl433.so) that the
+    // app runs as a program, so it has to be unpacked onto the device.
+    packaging {
+        jniLibs { useLegacyPackaging = true }
+    }
+        lint {
         abortOnError = false
         checkReleaseBuilds = false
     }

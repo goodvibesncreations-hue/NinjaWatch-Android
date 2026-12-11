@@ -49,7 +49,9 @@ enum class DType(
     MINE("MY ALERT", 0xFFFFFB96.toInt(), true, true,
         "A WiFi network whose name matches one of your own alert words."),
     LISTENER("SPEAKER", 0xFFFFA500.toInt(), false, false,
-        "A smart speaker with microphones (Sonos, HomePod, a Google speaker in setup).");
+        "A smart speaker with microphones (Sonos, HomePod, a Google speaker in setup)."),
+    TPMS("TIRE SENSOR", 0xFF7CFC00.toInt(), false, true,
+        "A car's tire-pressure sensor, heard by the SDR stick. Each one sends a fixed ID that never changes, so the same car turning up in several places with you is worth knowing about.");
 
     companion object {
         val CATALOGUE: List<DType> = values().filter { it != UNKNOWN && it != LORAWAN }
@@ -65,5 +67,6 @@ fun confidenceFor(t: DType): Conf = when (t) {
     DType.RING, DType.IBEACON, DType.EVILTWIN, DType.MINE -> Conf.HIGH
     DType.META, DType.RAVEN, DType.AIRTAG, DType.DRONE, DType.ALPR, DType.GOOGLE_TAG,
     DType.DEAUTH, DType.HACKER, DType.LORAWAN, DType.LISTENER -> Conf.MED
+    DType.TPMS -> Conf.HIGH
     else -> Conf.LOW
 }

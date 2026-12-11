@@ -182,7 +182,7 @@ object Engine {
         return (a shl 32) xor (b and 0xFFFFFFFFL)
     }
 
-    private val trackerTypes = setOf(DType.AIRTAG, DType.SAMSUNG_TAG, DType.GOOGLE_TAG, DType.TILE)
+    private val trackerTypes = setOf(DType.AIRTAG, DType.SAMSUNG_TAG, DType.GOOGLE_TAG, DType.TILE, DType.TPMS)
 
     // Called from the scanners (any thread). Returns the entry, or null when
     // the type is switched off or the device is muted.
@@ -232,7 +232,8 @@ object Engine {
             // or more, is travelling with you.
             if (grew && !d.following && d.type in trackerTypes && d.owner != Owner.WITH && d.cells.size >= 3) {
                 d.following = true
-                alert(AlertEvent(d, "MAY BE FOLLOWING YOU", "${d.type.label} seen in ${d.cells.size} places with you"))
+                alert(AlertEvent(d, if (d.type == DType.TPMS) "SAME CAR, ${d.cells.size} PLACES" else "MAY BE FOLLOWING YOU",
+                    if (d.type == DType.TPMS) "Tire sensor ${d.name} heard in ${d.cells.size} places with you" else "${d.type.label} seen in ${d.cells.size} places with you"))
             }
         }
         if (isNew && alertsOn(d.type) && !quietHours()) alert(AlertEvent(d, d.type.label, d.vendor + if (d.name.isNotEmpty() && d.name != d.vendor) " · " + d.name else ""))

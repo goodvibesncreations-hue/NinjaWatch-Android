@@ -30,6 +30,7 @@ fun MainActivity.morePage(): View {
         Triple("BINGO", 15, "This week's card"),
         Triple("DIARY", 16, "What each day turned up"),
         Triple("WARDRIVE", 17, "Map networks for WiGLE"),
+        Triple("SDR RADIO", 18, "Tire sensors and planes from a USB stick"),
     )
     for ((name, id, about) in items) {
         val b = btn("$name\n$about", if (id == 11) MainActivity.PINK else MainActivity.CYAN) {
@@ -52,6 +53,7 @@ fun MainActivity.extraPage(id: Int): View = when (id) {
     15 -> bingoPage()
     16 -> diaryPage()
     17 -> wardrivePage()
+    18 -> radioPage()
     else -> morePage()
 }
 
@@ -310,5 +312,37 @@ private fun MainActivity.wardrivePage(): View {
     if (Wardrive.files().isEmpty()) v.addView(tv("No files yet.", 13f, 0xFF888888.toInt()))
     extraRefresh = { upd() }
     upd()
+    val sc = ScrollView(this); sc.addView(v); return sc
+}
+
+// ---- SDR RADIO -------------------------------------------------------------------------
+private fun MainActivity.radioPage(): View {
+    val v = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(16)) }
+    backBar("SDR RADIO", v)
+    v.addView(tv("An RTL-SDR stick (RTL-SDR Blog V4 / V4L) on a USB-C OTG adapter hears tire-pressure sensors and aircraft directly. It needs the free \"SDR driver\" app (Martin Marinov) installed; it asks for USB access the first time.", 13f, 0xFFBBBBBB.toInt()).apply { setPadding(0, dp(6), 0, dp(6)) })
+    val status = tv("", 14f, MainActivity.GREEN)
+    v.addView(status)
+    val conn = btn("CONNECT", MainActivity.PINK) {}
+    conn.setOnClickListener { if (Sdr.connected) Sdr.stop() else Sdr.start(this) }
+    v.addView(conn)
+    v.addView(tv("\nLISTEN FOR", 14f, MainActivity.CYAN, true))
+    val modes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+    val modeBtns = Sdr.Mode.values().map { m -> btn(m.label) { Sdr.mode = m; show(18) }.also { modes.addView(it, lp(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) }) } to m }
+    v.addView(modes)
+    v.addView(tv("\nTIRE SENSOR FREQUENCY", 14f, MainActivity.CYAN, true))
+    v.addView(tv("Most US and Canadian cars use 315 MHz; European and many newer cars 433.92 MHz.", 12f, 0xFFBBBBBB.toInt()))
+    val freqs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+    for (f in listOf(315f, 433.92f)) freqs.addView(btn("$f MHz", if (Sdr.tireMHz == f) MainActivity.PINK else MainActivity.CYAN) { Sdr.tireMHz = f; show(18) }, lp(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+    v.addView(freqs)
+    v.addView(tv("\nTIRE SENSORS HEARD", 14f, MainActivity.CYAN, true))
+    val list = tv("", 13f, Color.WHITE)
+    v.addView(list)
+    v.addView(tv("\nA tire sensor heard in three places with you raises \"SAME CAR\". Planes heard by the stick appear on the SKY radar, with no internet and no daily limit. Tire decoding: rtl_433 (GPL).", 12f, 0xFFBBBBBB.toInt()))
+    extraRefresh = {
+        status.text = Sdr.status + "\nPlanes: ${ModeS.good} messages · Tire sensors: ${Sdr.tpmsHeard} · Other 315/433 devices: ${Sdr.otherHeard}"
+        conn.text = if (Sdr.connected) "DISCONNECT" else "CONNECT"
+        for ((b, m) in modeBtns) b.background = box(if (Sdr.mode == m) 0xFF3A1060.toInt() else MainActivity.PANEL, if (Sdr.mode == m) MainActivity.PINK else MainActivity.CYAN, 8)
+        list.text = synchronized(Sdr.recentTpms) { if (Sdr.recentTpms.isEmpty()) "None yet. Tire sensors mostly transmit while the car is moving." else Sdr.recentTpms.joinToString("\n") }
+    }
     val sc = ScrollView(this); sc.addView(v); return sc
 }
