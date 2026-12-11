@@ -67,6 +67,7 @@ class ScanService : Service() {
         super.onCreate()
         instance = this
         Engine.init(this)
+        Wardrive.init(this)
         channels()
         bt = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
         wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
@@ -100,7 +101,7 @@ class ScanService : Service() {
         Engine.addAlertListener(alertListener)
         startBle()
         startReceivers()
-        startLocation()
+        Locator.start(this)
         main.post(cycle)
         if (Engine.prefs().getBoolean("sky_alerts", true)) {
             Sky.onAlert = { h, s -> main.post { notifyAlert("✈ $h", s, 0xFFFFA500.toInt()) } }
@@ -115,7 +116,7 @@ class ScanService : Service() {
         main.removeCallbacks(cycle)
         stopBle()
         if (receiversOn) { try { unregisterReceiver(receiver) } catch (e: Exception) { } ; receiversOn = false }
-        try { locMgr?.removeUpdates(locListener) } catch (e: Exception) { }
+        Locator.stop()
         Sky.stop(); Sky.onAlert = null
         Engine.changed()
     }
@@ -140,7 +141,9 @@ class ScanService : Service() {
         val u = Sig.uuids16(raw)
         val what = m?.let { it.type.label + " " + it.vendor }
             ?: if (u.isNotEmpty()) u.joinToString(" ") { String.format("%04X", it) } else ""
-        Engine.heard(r.device.address, Sig.name(raw), r.rssi, what)
+        val nm = Sig.name(raw)
+        Engine.heard(r.device.address, nm, r.rssi, what, "BLE", m != null)
+        Wardrive.record(r.device.address, nm, "Misc [LE]", 0, r.rssi, "BLE")
         if (m != null) Engine.report(r.device.address, "BLE", m, r.rssi)
     }
 
@@ -200,7 +203,12 @@ class ScanService : Service() {
                     val d = deviceOf(i)
                     val name = i.getStringExtra(BluetoothDevice.EXTRA_NAME)
                     val rssi = i.getShortExtra(BluetoothDevice.EXTRA_RSSI, (-100).toShort()).toInt()
-                    if (d != null) Sig.matchClassic(name, d.address)?.let { Engine.report(d.address, "BT", it, rssi) }
+                    if (d != null) {
+                        val m = Sig.matchClassic(name, d.address)
+                        Engine.heard(d.address, name ?: "", rssi, m?.let { it.type.label + " " + it.vendor } ?: "Classic BT", "BT", m != null)
+                        Wardrive.record(d.address, name ?: "", "Misc [BT]", 0, rssi, "BT")
+                        m?.let { Engine.report(d.address, "BT", it, rssi) }
+                    }
                 }
                 WifiManager.SCAN_RESULTS_AVAILABLE_ACTION -> wifiResults()
                 BluetoothAdapter.ACTION_STATE_CHANGED -> { stopBle(); main.postDelayed({ startBle() }, 1500) }
@@ -252,6 +260,9 @@ class ScanService : Service() {
             val bssid = (r.BSSID ?: continue).uppercase()
             val sec = security(r.capabilities ?: "")
             if (ssid.isNotEmpty()) bySsid.getOrPut(ssid) { HashSet() }.add(sec)
+            Wardrive.record(bssid, ssid, r.capabilities ?: "", r.frequency, r.level, "WIFI")
+            val wm = Sig.matchWifi(bssid, ssid)
+            Engine.heard(bssid, ssid, r.level, wm?.let { it.type.label + " " + it.vendor } ?: "WiFi $sec", "WIFI", wm != null)
             var matched = false
             // Remote ID and Pwnagotchi ride in the beacon's own elements.
             if (Build.VERSION.SDK_INT >= 30) {
@@ -284,35 +295,6 @@ class ScanService : Service() {
                 Engine.report("twin:$ssid", "WIFI", Match(DType.EVILTWIN, secs.sorted().joinToString("/"), Conf.HIGH, ssid), -60)
         }
         Engine.changed()
-    }
-
-    // ---- location ----------------------------------------------------------------
-    private val locListener = object : LocationListener {
-        override fun onLocationChanged(l: Location) { Engine.location = l }
-        @Deprecated("old API") override fun onStatusChanged(p: String?, s: Int, e: Bundle?) {}
-        override fun onProviderEnabled(p: String) {}
-        override fun onProviderDisabled(p: String) {}
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun startLocation() {
-        val lm = locMgr ?: return
-        if (!has(this, Manifest.permission.ACCESS_FINE_LOCATION) && !has(this, Manifest.permission.ACCESS_COARSE_LOCATION)) return
-        for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
-            try {
-                if (lm.isProviderEnabled(p)) {
-                    lm.getLastKnownLocation(p)?.let { if (Engine.location == null) Engine.location = it }
-                    lm.requestLocationUpdates(p, 30_000L, 50f, locListener, Looper.getMainLooper())
-                }
-            } catch (e: Exception) { }
-        }
-        // A manually set home, for a tablet with no location at all.
-        if (Engine.location == null) {
-            val p = Engine.prefs()
-            if (p.contains("home_lat")) Engine.location = Location("manual").apply {
-                latitude = p.getFloat("home_lat", 0f).toDouble(); longitude = p.getFloat("home_lon", 0f).toDouble()
-            }
-        }
     }
 
     // ---- notifications -------------------------------------------------------------

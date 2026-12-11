@@ -34,6 +34,9 @@ class Det(
     var lat = Double.NaN
     var lon = Double.NaN
     var following = false
+    // Local days it was seen on: three makes it a regular.
+    val days = LinkedHashSet<Int>()
+    fun regular(): String? = if (days.size >= 3) Regulars.NAMES[Math.floorMod(key.hashCode(), Regulars.NAMES.size)] else null
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("key", key); put("mac", mac); put("type", type.name); put("vendor", vendor); put("name", name)
@@ -42,6 +45,7 @@ class Det(
         put("following", following)
         if (!lat.isNaN()) { put("lat", lat); put("lon", lon) }
         put("cells", JSONArray(cells.toList()))
+        put("days", JSONArray(days.toList()))
         drone?.let { d ->
             put("drone", JSONObject().apply {
                 put("serial", d.serial); put("ua", RemoteId.uaTypeName(d.uaType))
@@ -62,6 +66,7 @@ class Det(
                 d.following = o.optBoolean("following")
                 if (o.has("lat")) { d.lat = o.getDouble("lat"); d.lon = o.getDouble("lon") }
                 o.optJSONArray("cells")?.let { a -> for (i in 0 until a.length()) d.cells.add(a.getLong(i)) }
+                o.optJSONArray("days")?.let { a -> for (i in 0 until a.length()) d.days.add(a.getInt(i)) }
             }
         } catch (e: Exception) { null }
     }
@@ -87,11 +92,12 @@ object Engine {
 
     // Everything heard over Bluetooth LE lately, matched or not: the NEARBY
     // view, for checking that the scanner hears a device at all.
-    class Raw(val mac: String) { var name = ""; var rssi = -100; var last = 0L; var what = ""; var count = 0 }
+    class Raw(val mac: String) { var name = ""; var rssi = -100; var last = 0L; var what = ""; var count = 0; var src = "BLE"; var matched = false }
     val raw = LinkedHashMap<String, Raw>()
     @Synchronized
-    fun heard(mac: String, name: String, rssi: Int, what: String) {
+    fun heard(mac: String, name: String, rssi: Int, what: String, src: String = "BLE", matched: Boolean = false) {
         val r = raw.getOrPut(mac) { Raw(mac) }
+        r.src = src; r.matched = matched
         if (name.isNotEmpty()) r.name = name
         r.rssi = rssi; r.last = System.currentTimeMillis(); r.count++
         if (what.isNotEmpty()) r.what = what
@@ -100,6 +106,9 @@ object Engine {
             raw.values.removeAll { it.last < cut }
         }
     }
+    @Synchronized
+    fun rawOf(mac: String): Raw? = raw[mac]
+
     @Synchronized
     fun nearby(): List<Raw> {
         val cut = System.currentTimeMillis() - 60_000
@@ -151,6 +160,11 @@ object Engine {
         changed()
     }
     fun prefs(): SharedPreferences = prefs
+    var privacy: Boolean
+        get() = prefs.getBoolean("privacy", false)
+        set(v) { prefs.edit().putBoolean("privacy", v).apply(); changed() }
+    fun showMac(mac: String) = if (privacy && mac.length >= 8 && !mac.startsWith("twin:")) mac.substring(0, 8) + ":••:••:••" else mac
+    fun showName(n: String) = if (privacy && n.isNotEmpty()) n.take(2) + "•".repeat((n.length - 2).coerceIn(1, 8)) else n
 
     // ---- listeners -------------------------------------------------------------
     fun addListener(l: () -> Unit) { listeners.add(l) }
@@ -186,6 +200,7 @@ object Engine {
         if (d == null) {
             d = Det(key, mac, m.type, m.vendor, m.name, m.conf, source, now)
             dets[key] = d
+            noteNewDevice(m.type)
             if (dets.size > MAX_LOG) dets.remove(dets.keys.first())
         } else {
             d.hits++
@@ -194,6 +209,12 @@ object Engine {
         }
         d.rssi = rssi
         if (rssi > d.bestRssi) d.bestRssi = rssi
+        val today = dayNumber(now)
+        val wasRegular = d.regular() != null
+        d.days.add(today)
+        if (!wasRegular && d.regular() != null)
+            alert(AlertEvent(d, "NEW REGULAR", "${d.type.label} ${d.vendor} is now ${d.regular()}, a neighbour: seen on ${d.days.size} days"))
+        noteCollected(d.type, now)
         if (m.owner != Owner.NONE) d.owner = m.owner
         if (m.drone != null) {
             val old = d.drone
@@ -214,11 +235,41 @@ object Engine {
                 alert(AlertEvent(d, "MAY BE FOLLOWING YOU", "${d.type.label} seen in ${d.cells.size} places with you"))
             }
         }
-        if (isNew && alertsOn(d.type)) alert(AlertEvent(d, d.type.label, d.vendor + if (d.name.isNotEmpty() && d.name != d.vendor) " · " + d.name else ""))
+        if (isNew && alertsOn(d.type) && !quietHours()) alert(AlertEvent(d, d.type.label, d.vendor + if (d.name.isNotEmpty() && d.name != d.vendor) " · " + d.name else ""))
         else if (wasAway && watched(key)) alert(AlertEvent(d, "WATCHED DEVICE IS BACK", d.type.label + " · " + d.vendor))
         queueSave()
         changed()
         return d
+    }
+
+    // ---- days, the dex, bingo ------------------------------------------------------
+    fun dayNumber(t: Long): Int {
+        val tz = java.util.TimeZone.getDefault()
+        return ((t + tz.getOffset(t)) / 86_400_000L).toInt()
+    }
+    fun weekNumber(t: Long): Int = Math.floorDiv(dayNumber(t) + 3, 7)   // weeks start on Monday
+
+    // The first time each kind was ever caught: kept apart from the log, so
+    // clearing the log does not empty the collection.
+    fun firstCaught(t: DType): Long = prefs.getLong("dex_" + t.name, 0L)
+    fun everCaught(t: DType): Int = prefs.getInt("dexn_" + t.name, 0)
+    fun bingoMarks(week: Int): Set<String> = prefs.getStringSet("bingo_$week", emptySet())!!
+    private fun noteCollected(t: DType, now: Long) {
+        val e = prefs.edit()
+        if (prefs.getLong("dex_" + t.name, 0L) == 0L) e.putLong("dex_" + t.name, now)
+        val wk = weekNumber(now)
+        val marks = bingoMarks(wk)
+        if (t.name !in marks) e.putStringSet("bingo_$wk", HashSet(marks).apply { add(t.name) })
+        e.apply()
+    }
+    private fun noteNewDevice(t: DType) { prefs.edit().putInt("dexn_" + t.name, everCaught(t) + 1).apply() }
+
+    // Quiet hours: no alert sounds between these hours (still logged).
+    fun quietHours(): Boolean {
+        if (!prefs.getBoolean("quiet", false)) return false
+        val h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        val from = prefs.getInt("quiet_from", 22); val to = prefs.getInt("quiet_to", 7)
+        return if (from <= to) h in from until to else h >= from || h < to
     }
 
     fun clear() {

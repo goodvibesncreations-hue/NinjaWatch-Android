@@ -47,14 +47,16 @@ class MainActivity : Activity() {
         const val REQ_EXPORT_JSON = 3
     }
 
-    private val main = Handler(Looper.getMainLooper())
-    private lateinit var root: FrameLayout
+    internal val main = Handler(Looper.getMainLooper())
+    internal lateinit var root: FrameLayout
     private lateinit var content: FrameLayout
     private lateinit var statusText: TextView
     private lateinit var powerBtn: Button
     private val navButtons = ArrayList<Button>()
-    private var page = 0
-    private var resumed = false
+    internal var page = 0
+    internal var resumed = false
+    internal var extraRefresh: (() -> Unit)? = null
+    internal var hunt: HuntView? = null
 
     // Home
     private lateinit var ninja: NinjaView
@@ -100,21 +102,26 @@ class MainActivity : Activity() {
         Engine.addAlertListener(onAlert)
         Sky.onUpdate = { main.post { refreshSky() } }
         if (page == 2) Sky.start()
+        Locator.start(this)
         refresh()
         main.post(ticker)
+        if (Lock.needed(this)) Lock.show(this, root)
     }
 
     // The LOG's status line and NEARBY list move without a catch to prompt them.
     private val ticker = object : Runnable {
         override fun run() {
             if (!resumed) return
-            if (page == 1) refresh()
+            if (page == 1 || page >= 10) refresh()
             main.postDelayed(this, 2000)
         }
     }
 
     override fun onPause() {
         resumed = false
+        Locator.stop()
+        Lock.paused()
+        hunt?.stopSound()
         main.removeCallbacks(ticker)
         Engine.removeListener(onChange)
         Engine.removeAlertListener(onAlert)
@@ -124,22 +131,22 @@ class MainActivity : Activity() {
     }
 
     // ---- building blocks ---------------------------------------------------------
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-    private fun tv(s: String, size: Float = 16f, color: Int = Color.WHITE, bold: Boolean = false) = TextView(this).apply {
+    internal fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    internal fun tv(s: String, size: Float = 16f, color: Int = Color.WHITE, bold: Boolean = false) = TextView(this).apply {
         text = s; textSize = size; setTextColor(color); typeface = if (bold) Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) else Typeface.MONOSPACE
     }
-    private fun box(color: Int, stroke: Int = PURPLE, r: Int = 10) = GradientDrawable().apply {
+    internal fun box(color: Int, stroke: Int = PURPLE, r: Int = 10) = GradientDrawable().apply {
         setColor(color); cornerRadius = dp(r).toFloat(); setStroke(dp(2), stroke)
     }
-    private fun btn(s: String, color: Int = CYAN, onClick: () -> Unit) = Button(this).apply {
+    internal fun btn(s: String, color: Int = CYAN, onClick: () -> Unit) = Button(this).apply {
         text = s; setTextColor(color); textSize = 14f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         background = box(PANEL, color, 8); isAllCaps = true
         setPadding(dp(12), dp(6), dp(12), dp(6))
         setOnClickListener { onClick() }
     }
-    private fun lp(w: Int, h: Int, weight: Float = 0f) = LinearLayout.LayoutParams(w, h, weight)
-    private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
-    private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+    internal fun lp(w: Int, h: Int, weight: Float = 0f) = LinearLayout.LayoutParams(w, h, weight)
+    internal val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+    internal val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 
     private fun buildUi() {
         root = FrameLayout(this).apply { setBackgroundColor(BG) }
@@ -159,7 +166,7 @@ class MainActivity : Activity() {
         col.addView(content, lp(MATCH, 0, 1f))
         // Bottom navigation.
         val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(PANEL); setPadding(dp(4), dp(4), dp(4), dp(4)) }
-        listOf("HOME", "LOG", "SKY", "SETTINGS").forEachIndexed { i, s ->
+        listOf("HOME", "LOG", "SKY", "MORE", "SETTINGS").forEachIndexed { i, s ->
             val b = btn(s) { show(i) }
             navButtons.add(b)
             nav.addView(b, lp(0, WRAP, 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
@@ -199,16 +206,21 @@ class MainActivity : Activity() {
         root.addView(overlay, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.TOP).apply { setMargins(dp(16), dp(70), dp(16), 0) })
     }
 
-    private fun show(i: Int) {
+    internal fun show(i: Int) {
         page = i
-        navButtons.forEachIndexed { k, b -> b.background = box(if (k == i) 0xFF3A1060.toInt() else PANEL, if (k == i) PINK else CYAN, 8) }
+        val navIdx = if (i >= 10) 3 else i
+        navButtons.forEachIndexed { k, b -> b.background = box(if (k == navIdx) 0xFF3A1060.toInt() else PANEL, if (k == navIdx) PINK else CYAN, 8) }
         content.removeAllViews()
-        radar = null; skyStatus = null; skyDetail = null; skyAdapter = null
+        radar = null; skyStatus = null; skyDetail = null; skyAdapter = null; logStatus = null
+        extraRefresh = null
+        hunt?.stopSound(); hunt = null
         when (i) {
             0 -> content.addView(homePage())
             1 -> content.addView(logPage())
             2 -> { content.addView(skyPage()); Sky.start(); Sky.refreshNow() }
-            3 -> content.addView(settingsPage())
+            3 -> content.addView(morePage())
+            4 -> content.addView(settingsPage())
+            else -> content.addView(extraPage(i))
         }
         if (i != 2 && !(Engine.scanning && Engine.prefs().getBoolean("sky_alerts", true))) Sky.stop()
         refresh()
@@ -218,7 +230,7 @@ class MainActivity : Activity() {
     private fun homePage(): View {
         val land = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val v = LinearLayout(this).apply { orientation = if (land) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL; setPadding(dp(8), dp(8), dp(8), dp(8)) }
-        ninja = NinjaView(this).apply { clan = Ninjas.ALL[Engine.ninja.coerceIn(0, Ninjas.ALL.size - 1)] }
+        ninja = NinjaView(this).apply { clan = Ninjas.ALL[Engine.ninja.coerceIn(0, Ninjas.ALL.size - 1)]; pet = Engine.prefs().getBoolean("pet", true) }
         ninja.setOnClickListener { ninja.jump(); ninja.say(idleLines.random()) }
         v.addView(ninja, if (land) lp(0, MATCH, 1f) else lp(MATCH, 0, 1.1f))
         val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(4), dp(8), dp(4)) }
@@ -276,7 +288,10 @@ class MainActivity : Activity() {
         val list = ListView(this).apply { divider = null; dividerHeight = dp(4) }
         logAdapter = LogAdapter()
         list.adapter = logAdapter
-        list.setOnItemClickListener { _, _, pos, _ -> if (!showNearby) detail(logAdapter.items[pos]) }
+        list.setOnItemClickListener { _, _, pos, _ ->
+            if (!showNearby) detail(logAdapter.items[pos])
+            else logAdapter.raw.getOrNull(pos)?.let { r -> startHunt(r.mac, (if (r.name.isNotEmpty()) r.name else r.mac) + " · " + r.src) }
+        }
         v.addView(list, lp(MATCH, 0, 1f))
         return v
     }
@@ -295,31 +310,33 @@ class MainActivity : Activity() {
             val t = (cv as? TextView) ?: tv("", 14f).apply { setPadding(dp(12), dp(8), dp(12), dp(8)) }
             if (showNearby) {
                 val r = raw[p]
-                t.text = "${if (r.name.isNotEmpty()) r.name else "(no name)"}  ${r.rssi} dBm\n${r.mac} · ${r.count}x · ${ago(r.last)}" +
+                t.text = "${r.src}  ${if (r.name.isNotEmpty()) Engine.showName(r.name) else "(no name)"}  ${r.rssi} dBm\n${Engine.showMac(r.mac)} · ${r.count}x · ${ago(r.last)}" +
                     if (r.what.isNotEmpty()) "\n${r.what}" else ""
-                val matched = r.what.isNotEmpty() && !r.what[0].isDigit()
+                val matched = r.matched
                 t.setTextColor(if (matched) PINK else 0xFFCCCCCC.toInt())
                 t.background = box(PANEL, if (matched) PINK else 0xFF333333.toInt(), 8)
                 return t
             }
             val d = items[p]
             val flags = (if (Engine.watched(d.key)) " ★WATCH" else "") + (if (d.following) " ⚠FOLLOWING" else "") +
+                (d.regular()?.let { " · regular: $it" } ?: "") +
                 (if (d.owner == Owner.AWAY) " AWAY FROM OWNER" else if (d.owner == Owner.WITH) " WITH OWNER" else "")
-            t.text = "${d.type.label}$flags\n${d.vendor}${if (d.name.isNotEmpty() && d.name != d.vendor) " · " + d.name else ""}\n" +
-                "${d.source} ${d.mac.take(17)} · ${d.rssi} dBm · ${d.hits}x · ${ago(d.lastSeen)}"
+            t.text = "${d.type.label}$flags\n${d.vendor}${if (d.name.isNotEmpty() && d.name != d.vendor) " · " + Engine.showName(d.name) else ""}\n" +
+                "${d.source} ${Engine.showMac(d.mac.take(17))} · ${d.rssi} dBm · ${d.hits}x · ${ago(d.lastSeen)}"
             t.setTextColor(d.type.color)
             t.background = box(PANEL, d.type.color, 8)
             return t
         }
     }
 
-    private fun detail(d: Det) {
+    internal fun detail(d: Det) {
         val dr = d.drone
         val sb = StringBuilder()
         sb.append(d.type.about).append("\n\n")
+        d.regular()?.let { sb.append("A REGULAR: \"$it\", seen on ${d.days.size} different days.\n") }
         sb.append("Maker / match: ${d.vendor}\n")
-        if (d.name.isNotEmpty()) sb.append("Name: ${d.name}\n")
-        sb.append("Address: ${d.mac}\nHeard over: ${d.source}\nConfidence: ${d.conf.label} (~${d.conf.pct}%)\n")
+        if (d.name.isNotEmpty()) sb.append("Name: ${Engine.showName(d.name)}\n")
+        sb.append("Address: ${Engine.showMac(d.mac)}\nHeard over: ${d.source}\nConfidence: ${d.conf.label} (~${d.conf.pct}%)\n")
         sb.append("Signal: ${d.rssi} dBm now, ${d.bestRssi} dBm closest\nSeen ${d.hits} times, first ${ago(d.firstSeen)}, last ${ago(d.lastSeen)}\n")
         if (d.cells.size > 1) sb.append("Seen in ${d.cells.size} different places\n")
         if (d.owner == Owner.AWAY) sb.append("This tracker says it is AWAY from its owner.\n")
@@ -329,17 +346,35 @@ class MainActivity : Activity() {
             if (dr.haveLoc) sb.append(String.format(java.util.Locale.US, "Aircraft at %.5f, %.5f, %.0f m\n", dr.lat, dr.lon, dr.altM))
             if (dr.haveOperator) sb.append(String.format(java.util.Locale.US, "Pilot at %.5f, %.5f\n", dr.opLat, dr.opLon))
         }
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), dp(8)) }
+        body.addView(tv(sb.toString(), 14f, Color.WHITE))
+        val grid = GridLayout(this).apply { columnCount = 3; setPadding(0, dp(10), 0, 0) }
+        body.addView(grid)
+        val sc = ScrollView(this); sc.addView(body)
+        val dlg = AlertDialog.Builder(this).setTitle(d.type.label).setView(sc).setNegativeButton("CLOSE", null).create()
+        fun act(label: String, color: Int, f: () -> Unit) {
+            grid.addView(btn(label, color) { dlg.dismiss(); f() }, GridLayout.LayoutParams().apply {
+                width = 0; columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f); setMargins(dp(3), dp(3), dp(3), dp(3)) })
+        }
         val watched = Engine.watched(d.key)
-        val dlg = AlertDialog.Builder(this).setTitle(d.type.label).setMessage(sb.toString())
-            .setPositiveButton(if (watched) "UNWATCH" else "WATCH") { _, _ -> Engine.setWatched(d.key, !watched) }
-            .setNeutralButton("MUTE") { _, _ -> Engine.setMuted(d.key, true); Engine.dets.remove(d.key); Engine.changed() }
-            .setNegativeButton("CLOSE", null)
-        if (dr != null && (dr.haveLoc || dr.haveOperator)) dlg.setNeutralButton("MAP") { _, _ ->
+        act(if (watched) "UNWATCH" else "WATCH", YELLOW) { Engine.setWatched(d.key, !watched) }
+        if (!d.mac.startsWith("twin:")) act("HUNT", PINK) { startHunt(d.mac, "${d.type.label} · ${d.vendor}") }
+        if (d.type in setOf(DType.AIRTAG, DType.SAMSUNG_TAG, DType.GOOGLE_TAG, DType.TILE) && d.source == "BLE")
+            act("RING IT", GREEN) { toast("Calling the tracker..."); Ring.ring(this, d.mac) { msg -> toast(msg); if (resumed) AlertDialog.Builder(this).setMessage(msg).setPositiveButton("OK", null).show() } }
+        if (dr != null && (dr.haveLoc || dr.haveOperator)) act("MAP", CYAN) {
             val la = if (dr.haveLoc) dr.lat else dr.opLat; val lo = if (dr.haveLoc) dr.lon else dr.opLon
             try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:$la,$lo?q=$la,$lo(Drone)"))) } catch (e: Exception) { }
         }
+        act("MUTE", 0xFF888888.toInt()) { Engine.setMuted(d.key, true); synchronized(Engine) { Engine.dets.remove(d.key) }; Engine.changed() }
         dlg.show()
     }
+
+    internal fun startHunt(mac: String, label: String) {
+        huntMac = mac; huntLabel = label
+        show(11)
+    }
+    internal var huntMac = ""
+    internal var huntLabel = ""
 
     // ---- SKY -----------------------------------------------------------------------
     private fun skyPage(): View {
@@ -402,7 +437,7 @@ class MainActivity : Activity() {
     }
 
     private fun refreshSky() {
-        skyStatus?.text = Sky.status + if (!Sky.hasHome()) "\nTurn on location, or set a home in SETTINGS." else ""
+        skyStatus?.text = if (Engine.location == null) "Location: ${Locator.state}" else Sky.status
         skyAdapter?.update()
     }
 
@@ -416,7 +451,7 @@ class MainActivity : Activity() {
         val grid = GridLayout(this).apply { columnCount = 4 }
         Ninjas.ALL.forEachIndexed { i, c ->
             val b = btn(c.name, if (i == Engine.ninja) PINK else c.band) {
-                Engine.ninja = i; show(3)
+                Engine.ninja = i; show(4)
             }
             grid.addView(b, GridLayout.LayoutParams().apply { width = 0; columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f); setMargins(dp(3), dp(3), dp(3), dp(3)) })
         }
@@ -444,22 +479,33 @@ class MainActivity : Activity() {
         v.addView(words)
         v.addView(btn("SAVE WORDS") { Engine.myWords = words.text.toString().split(','); toast("Saved") })
 
-        head("HOME LOCATION (FOR THE SKY RADAR)")
-        note("Used only when the tablet has no location of its own. Latitude and longitude, e.g. 40.7128, -74.0060.")
-        val home = EditText(this).apply {
-            setTextColor(Color.WHITE); inputType = InputType.TYPE_CLASS_TEXT
-            val p = Engine.prefs(); if (p.contains("home_lat")) setText("${p.getFloat("home_lat", 0f)}, ${p.getFloat("home_lon", 0f)}")
-        }
-        v.addView(home)
-        v.addView(btn("SET HOME") {
-            val parts = home.text.toString().split(',').map { it.trim().toDoubleOrNull() }
-            if (parts.size == 2 && parts[0] != null && parts[1] != null && Math.abs(parts[0]!!) <= 90 && Math.abs(parts[1]!!) <= 180) {
-                Engine.prefs().edit().putFloat("home_lat", parts[0]!!.toFloat()).putFloat("home_lon", parts[1]!!.toFloat()).apply()
-                if (Engine.location == null || Engine.location?.provider == "manual")
-                    Engine.location = Location("manual").apply { latitude = parts[0]!!; longitude = parts[1]!! }
-                toast("Home set")
-            } else toast("Type it as: latitude, longitude")
+        head("LOCATION")
+        note("The sky radar, wardriving and \"following you\" use this tablet's own location. Now: ${if (Engine.location != null) Locator.state else Locator.state}")
+        v.addView(btn("OPEN LOCATION SETTINGS") {
+            try { startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) } catch (e: Exception) { }
         })
+
+        head("LOOK AND FEEL")
+        val styles = listOf("NEON", "CLASSIC", "RETRO 95")
+        v.addView(btn("ALERT CARD: ${styles[Engine.prefs().getInt("alert_style", 0) % 3]}", YELLOW) {
+            Engine.prefs().edit().putInt("alert_style", (Engine.prefs().getInt("alert_style", 0) + 1) % 3).apply(); show(4)
+            showAlert("PREVIEW", "This is how alerts will look", PINK, "Like this!")
+        })
+        v.addView(CheckBox(this).apply { text = "Ninja cat pet on the home screen"; setTextColor(Color.WHITE); isChecked = Engine.prefs().getBoolean("pet", true)
+            setOnCheckedChangeListener { _, c -> Engine.prefs().edit().putBoolean("pet", c).apply() } })
+        v.addView(CheckBox(this).apply { text = "Privacy mode: hide addresses and names on screen (for screenshots)"; setTextColor(Color.WHITE); isChecked = Engine.privacy
+            setOnCheckedChangeListener { _, c -> Engine.privacy = c } })
+
+        head("QUIET HOURS")
+        v.addView(CheckBox(this).apply { text = "No alerts from 22:00 to 07:00 (everything is still logged)"; setTextColor(Color.WHITE); isChecked = Engine.prefs().getBoolean("quiet", false)
+            setOnCheckedChangeListener { _, c -> Engine.prefs().edit().putBoolean("quiet", c).apply() } })
+
+        head("PIN LOCK")
+        note(if (Lock.hasPin()) "A PIN is set: the app asks for it when you come back to it." else "Lock the app behind a PIN, so nobody can read the log.")
+        val pinRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        pinRow.addView(btn(if (Lock.hasPin()) "CHANGE PIN" else "SET PIN", PINK) { Lock.setPin(this) { show(4) } }, lp(0, WRAP, 1f))
+        if (Lock.hasPin()) pinRow.addView(btn("REMOVE PIN") { Lock.clearPin(); show(4) }, lp(0, WRAP, 1f).apply { setMargins(dp(6), 0, 0, 0) })
+        v.addView(pinRow)
 
         head("BETTER WIFI SCANNING")
         note("Android lets apps scan WiFi only 4 times in 2 minutes. To scan more often: Settings > About tablet > tap Build number 7 times, then Settings > System > Developer options > turn OFF \"Wi-Fi scan throttling\".")
@@ -472,12 +518,13 @@ class MainActivity : Activity() {
     }
 
     // ---- refresh, alerts -------------------------------------------------------------
-    private fun refresh() {
+    internal fun refresh() {
         if (!::statusText.isInitialized) return
         val n = Engine.dets.size
         statusText.text = if (Engine.scanning) "● SCANNING · $n found" else "○ STOPPED · $n found"
         statusText.setTextColor(if (Engine.scanning) GREEN else PINK)
         powerBtn.text = if (Engine.scanning) "STOP" else "START"
+        extraRefresh?.invoke()
         when (page) {
             0 -> refreshHome()
             1 -> {
@@ -504,23 +551,36 @@ class MainActivity : Activity() {
         else -> "Spotted: ${e.head}"
     }
 
-    private fun showAlert(head: String, sub: String, color: Int, say: String) {
+    internal fun showAlert(head: String, sub: String, color: Int, say: String) {
         if (!resumed) return
-        overlayHead.text = head; overlayHead.setTextColor(color)
+        overlayHead.text = head
         overlaySub.text = sub
-        overlay.background = box(0xF0100018.toInt(), color, 14)
+        when (Engine.prefs().getInt("alert_style", 0) % 3) {
+            1 -> {   // CLASSIC: a white card
+                overlay.background = box(0xFFF5F5F5.toInt(), color, 6)
+                overlayHead.setTextColor(color); overlaySub.setTextColor(0xFF111111.toInt())
+            }
+            2 -> {   // RETRO 95: a grey dialog with a bevel
+                overlay.background = GradientDrawable().apply { setColor(0xFFC0C0C0.toInt()); setStroke(dp(3), 0xFF808080.toInt()) }
+                overlayHead.setTextColor(0xFF000080.toInt()); overlaySub.setTextColor(0xFF000000.toInt())
+            }
+            else -> {
+                overlay.background = box(0xF0100018.toInt(), color, 14)
+                overlayHead.setTextColor(color); overlaySub.setTextColor(Color.WHITE)
+            }
+        }
         overlay.visibility = View.VISIBLE
         main.removeCallbacksAndMessages("overlay")
         main.postAtTime({ overlay.visibility = View.GONE }, "overlay", android.os.SystemClock.uptimeMillis() + 7000)
         if (page == 0 && ::ninja.isInitialized) { ninja.jump(); ninja.say(say) }
     }
 
-    private fun ago(t: Long): String {
+    internal fun ago(t: Long): String {
         val s = (System.currentTimeMillis() - t) / 1000
         return when { s < 60 -> "${s}s ago"; s < 3600 -> "${s / 60}m ago"; s < 86400 -> "${s / 3600}h ago"; else -> "${s / 86400}d ago" }
     }
 
-    private fun toast(s: String) = android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show()
+    internal fun toast(s: String) = android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show()
 
     // ---- power, permissions, export ----------------------------------------------------
     private fun togglePower() {
@@ -549,7 +609,7 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQ_PERMS) startScanning()
+        if (requestCode == REQ_PERMS) { Locator.retry(this); startScanning() }
     }
 
     private fun startScanning() {

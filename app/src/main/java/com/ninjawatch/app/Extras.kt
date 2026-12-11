@@ -1,0 +1,299 @@
+package com.ninjawatch.app
+
+import android.app.AlertDialog
+import android.content.res.Configuration
+import android.graphics.Color
+import android.view.Gravity
+import android.view.View
+import android.widget.EditText
+import android.widget.GridLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+// The MORE menu and its screens: scanner, hunt, desk clock, terminal, the
+// collection book, bingo, the diary and wardriving.
+
+fun MainActivity.morePage(): View {
+    val v = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(12)) }
+    v.addView(tv("MORE", 18f, MainActivity.CYAN, true))
+    val grid = GridLayout(this).apply { columnCount = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) 4 else 2 }
+    val items = listOf(
+        Triple("SCANNER", 10, "Every device nearby, matched or not"),
+        Triple("HUNT", 11, "Hot/cold meter to find a device"),
+        Triple("DESK CLOCK", 12, "Big clock with the ninja on guard"),
+        Triple("TERMINAL", 13, "Just the data, no ninja"),
+        Triple("NINJA-DEX", 14, "Your collection of catches"),
+        Triple("BINGO", 15, "This week's card"),
+        Triple("DIARY", 16, "What each day turned up"),
+        Triple("WARDRIVE", 17, "Map networks for WiGLE"),
+    )
+    for ((name, id, about) in items) {
+        val b = btn("$name\n$about", if (id == 11) MainActivity.PINK else MainActivity.CYAN) {
+            if (id == 11 && huntMac.isEmpty()) toast("Pick a device first: tap one in SCANNER or LOG, then HUNT") else show(id)
+        }
+        b.isAllCaps = false; b.textSize = 13f; b.minHeight = dp(84)
+        grid.addView(b, GridLayout.LayoutParams().apply { width = 0; columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f); setMargins(dp(4), dp(4), dp(4), dp(4)) })
+    }
+    v.addView(grid)
+    v.addView(tv("\nMessaging with your NinjaWatch board, and seeing everything it catches on this screen, arrive with the CYD link.", 13f, 0xFFBBBBBB.toInt()))
+    val sc = ScrollView(this); sc.addView(v); return sc
+}
+
+fun MainActivity.extraPage(id: Int): View = when (id) {
+    10 -> scannerPage()
+    11 -> huntPage()
+    12 -> deskPage()
+    13 -> terminalPage()
+    14 -> dexPage()
+    15 -> bingoPage()
+    16 -> diaryPage()
+    17 -> wardrivePage()
+    else -> morePage()
+}
+
+private fun MainActivity.backBar(title: String, v: LinearLayout) {
+    val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+    bar.addView(btn("◀ MORE") { show(3) })
+    bar.addView(tv("  $title", 18f, MainActivity.CYAN, true))
+    v.addView(bar)
+}
+
+// ---- SCANNER: everything heard -------------------------------------------------------
+private fun MainActivity.scannerPage(): View {
+    val v = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(8), dp(8), dp(8)) }
+    backBar("SCANNER", v)
+    val status = tv("", 12f, MainActivity.GREEN).apply { setPadding(dp(4), dp(6), dp(4), dp(6)) }
+    v.addView(status)
+    v.addView(tv("Tap any device to HUNT it. Pink = matched a signature.", 12f, 0xFFBBBBBB.toInt()))
+    val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    val sc = ScrollView(this); sc.addView(list)
+    v.addView(sc, lp(MATCH, 0, 1f))
+    var last = 0L
+    extraRefresh = {
+        val now = System.currentTimeMillis()
+        val all = Engine.nearby()
+        status.text = "Bluetooth: ${Engine.bleState} · ${all.count { it.src == "BLE" }} BLE · ${all.count { it.src == "BT" }} classic · ${all.count { it.src == "WIFI" }} WiFi"
+        if (now - last > 1800) {
+            last = now
+            list.removeAllViews()
+            for (r in all.take(80)) {
+                val t = tv("${r.src}  ${if (r.name.isNotEmpty()) Engine.showName(r.name) else "(no name)"}   ${r.rssi} dBm\n${Engine.showMac(r.mac)}  ${r.what}", 13f,
+                    if (r.matched) MainActivity.PINK else 0xFFCCCCCC.toInt())
+                t.setPadding(dp(10), dp(6), dp(10), dp(6))
+                t.background = box(MainActivity.PANEL, if (r.matched) MainActivity.PINK else 0xFF333333.toInt(), 6)
+                t.setOnClickListener { startHunt(r.mac, (if (r.name.isNotEmpty()) r.name else r.mac) + " · " + r.src) }
+                list.addView(t, lp(MATCH, WRAP).apply { setMargins(0, dp(2), 0, dp(2)) })
+            }
+        }
+    }
+    return v
+}
+
+// ---- HUNT ----------------------------------------------------------------------------
+private fun MainActivity.huntPage(): View {
+    val v = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(8), dp(8), dp(8)) }
+    backBar("HUNT", v)
+    v.addView(tv("Hold the tablet flat and turn slowly. Walk where the number climbs. Below about -50 dBm it is within a few metres.", 13f, 0xFFBBBBBB.toInt()))
+    val h = HuntView(this).apply { mac = huntMac; label = Engine.showName(huntLabel) }
+    hunt = h
+    v.addView(h, lp(MATCH, 0, 1f))
+    v.addView(btn("SOUND: ON") {}.also { b -> b.setOnClickListener { h.beep = !h.beep; if (!h.beep) h.stopSound(); b.text = if (h.beep) "SOUND: ON" else "SOUND: OFF" } })
+    return v
+}
+
+// ---- DESK CLOCK ------------------------------------------------------------------------
+private fun MainActivity.deskPage(): View {
+    val land = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val v = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(8), dp(8), dp(8)) }
+    backBar("DESK CLOCK", v)
+    val row = LinearLayout(this).apply { orientation = if (land) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+    val clockCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+    val clock = tv("", if (land) 96f else 72f, MainActivity.PINK, true).apply { gravity = Gravity.CENTER }
+    val date = tv("", 22f, MainActivity.CYAN).apply { gravity = Gravity.CENTER }
+    val card = tv("", 16f, Color.WHITE).apply { gravity = Gravity.CENTER; setPadding(dp(12), dp(10), dp(12), dp(10)) }
+    clockCol.addView(clock); clockCol.addView(date); clockCol.addView(card, lp(MATCH, WRAP).apply { setMargins(0, dp(20), 0, 0) })
+    val ninja = NinjaView(this).apply { clan = Ninjas.ALL[Engine.ninja.coerceIn(0, Ninjas.ALL.size - 1)] }
+    row.addView(clockCol, if (land) lp(0, MATCH, 1.4f) else lp(MATCH, 0, 1f))
+    row.addView(ninja, if (land) lp(0, MATCH, 1f) else lp(MATCH, 0, 1f))
+    v.addView(row, lp(MATCH, 0, 1f))
+    val tf = SimpleDateFormat(if (android.text.format.DateFormat.is24HourFormat(this)) "HH:mm" else "h:mm", Locale.getDefault())
+    val df = SimpleDateFormat("EEEE, MMMM d", Locale.getDefault())
+    extraRefresh = {
+        val now = Date()
+        clock.text = tf.format(now); date.text = df.format(now)
+        val d = Engine.sorted().firstOrNull()
+        if (d != null && System.currentTimeMillis() - d.lastSeen < 10 * 60_000) {
+            card.text = "${d.type.label} · ${d.vendor}\n${ago(d.lastSeen)}"
+            card.setTextColor(d.type.color); card.background = box(MainActivity.PANEL, d.type.color, 10)
+        } else { card.text = "All quiet."; card.setTextColor(0xFF888888.toInt()); card.background = null }
+    }
+    return v
+}
+
+// ---- TERMINAL --------------------------------------------------------------------------
+private fun MainActivity.terminalPage(): View {
+    val v = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(8), dp(8), dp(8)); setBackgroundColor(Color.BLACK) }
+    backBar("TERMINAL", v)
+    var sortBy = 0
+    val sortNames = listOf("TIME", "KIND", "SIGNAL", "HITS")
+    val sortBtn = btn("SORT: TIME", MainActivity.GREEN) {}
+    v.addView(sortBtn)
+    val text = TextView(this).apply { typeface = android.graphics.Typeface.MONOSPACE; textSize = 12f; setTextColor(MainActivity.GREEN) }
+    val sc = ScrollView(this); sc.addView(text)
+    v.addView(sc, lp(MATCH, 0, 1f))
+    val air = ArrayList<Long>()
+    var lastAdverts = Engine.scansBle; var lastT = System.currentTimeMillis()
+    val f = SimpleDateFormat("HH:mm:ss", Locale.US)
+    fun draw() {
+        val now = System.currentTimeMillis()
+        if (now - lastT >= 1000) {
+            air.add((Engine.scansBle - lastAdverts) * 1000 / (now - lastT)); lastAdverts = Engine.scansBle; lastT = now
+            if (air.size > 40) air.removeAt(0)
+        }
+        val sb = StringBuilder()
+        sb.append("NINJAWATCH TERMINAL  ${f.format(Date())}  ${if (Engine.scanning) "SCANNING" else "STOPPED"}\n")
+        val peak = (air.maxOrNull() ?: 1L).coerceAtLeast(1L)
+        sb.append("AIR  ").append(air.joinToString("") { val k = (it * 7 / peak).toInt(); "▁▂▃▄▅▆▇█"[k.coerceIn(0, 7)].toString() })
+            .append("  ${air.lastOrNull() ?: 0} adv/s\n")
+        val counts = Engine.counts()
+        sb.append("COUNTS ").append(counts.entries.sortedByDescending { it.value }.joinToString("  ") { "${it.key.label}:${it.value}" }).append("\n")
+        sb.append("─".repeat(60)).append("\n")
+        sb.append(String.format("%-8s %-13s %-14s %5s %4s %s\n", "TIME", "KIND", "MATCH", "DBM", "HITS", "ADDRESS"))
+        val rows = when (sortBy) {
+            1 -> Engine.sorted().sortedBy { it.type.ordinal }
+            2 -> Engine.sorted().sortedByDescending { it.rssi }
+            3 -> Engine.sorted().sortedByDescending { it.hits }
+            else -> Engine.sorted()
+        }
+        for (d in rows.take(150)) sb.append(String.format("%-8s %-13.13s %-14.14s %5d %4d %s\n",
+            f.format(Date(d.lastSeen)), d.type.label, d.vendor, d.rssi, d.hits, Engine.showMac(d.mac)))
+        text.text = sb.toString()
+    }
+    sortBtn.setOnClickListener { sortBy = (sortBy + 1) % 4; sortBtn.text = "SORT: ${sortNames[sortBy]}"; draw() }
+    extraRefresh = { draw() }
+    return v
+}
+
+// ---- NINJA-DEX -------------------------------------------------------------------------
+private fun MainActivity.dexPage(): View {
+    val v = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(16)) }
+    backBar("NINJA-DEX", v)
+    val all = DType.CATALOGUE.filter { it != DType.DEAUTH }
+    val got = all.count { Engine.firstCaught(it) > 0 }
+    v.addView(tv("$got of ${all.size} kinds caught", 15f, MainActivity.YELLOW, true).apply { setPadding(0, dp(8), 0, dp(8)) })
+    val f = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
+    for ((i, t) in all.withIndex()) {
+        val first = Engine.firstCaught(t)
+        val txt = if (first > 0) "#${i + 1}  ${t.label}   ×${Engine.everCaught(t)}\nFirst caught ${f.format(Date(first))}\n${t.about}"
+                  else "#${i + 1}  ???\nNot caught yet."
+        val c = tv(txt, 13f, if (first > 0) t.color else 0xFF666666.toInt()).apply {
+            setPadding(dp(12), dp(8), dp(12), dp(8)); background = box(MainActivity.PANEL, if (first > 0) t.color else 0xFF333333.toInt(), 8)
+        }
+        v.addView(c, lp(MATCH, WRAP).apply { setMargins(0, dp(3), 0, dp(3)) })
+    }
+    val sc = ScrollView(this); sc.addView(v); return sc
+}
+
+// ---- BINGO -----------------------------------------------------------------------------
+private fun MainActivity.bingoPage(): View {
+    val v = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(16)) }
+    backBar("BINGO", v)
+    val week = Engine.weekNumber(System.currentTimeMillis())
+    // A new card every Monday: sixteen kinds, shuffled by the week number.
+    val pool = DType.CATALOGUE.filter { it != DType.DEAUTH && it != DType.MINE }.toMutableList()
+    pool.shuffle(java.util.Random(week.toLong() * 7919L))
+    val card = (pool + pool).take(16)
+    val marks = Engine.bingoMarks(week)
+    val hit = BooleanArray(16) { card[it].name in marks }
+    var lines = 0
+    for (r in 0..3) if ((0..3).all { hit[r * 4 + it] }) lines++
+    for (c in 0..3) if ((0..3).all { hit[it * 4 + c] }) lines++
+    if ((0..3).all { hit[it * 5] }) lines++
+    if ((0..3).all { hit[it * 4 + (3 - it)] }) lines++
+    v.addView(tv("This week: ${hit.count { it }}/16 marked · $lines line${if (lines == 1) "" else "s"}${if (hit.all { it }) " · FULL CARD!" else ""}", 15f, MainActivity.YELLOW, true).apply { setPadding(0, dp(8), 0, dp(8)) })
+    val grid = GridLayout(this).apply { columnCount = 4 }
+    for (k in 0 until 16) {
+        val t = card[k]
+        val cell = tv(if (hit[k]) "★\n${t.label}" else t.label, 13f, if (hit[k]) Color.BLACK else t.color, hit[k]).apply {
+            gravity = Gravity.CENTER; minHeight = dp(80)
+            background = box(if (hit[k]) t.color else MainActivity.PANEL, t.color, 8)
+            setOnClickListener { AlertDialog.Builder(this@bingoPage).setTitle(t.label).setMessage(t.about).setPositiveButton("OK", null).show() }
+        }
+        grid.addView(cell, GridLayout.LayoutParams().apply { width = 0; columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f); setMargins(dp(3), dp(3), dp(3), dp(3)) })
+    }
+    v.addView(grid)
+    v.addView(tv("\nCatch a kind any time this week to mark its square. A new card every Monday.", 13f, 0xFFBBBBBB.toInt()))
+    val sc = ScrollView(this); sc.addView(v); return sc
+}
+
+// ---- DIARY -----------------------------------------------------------------------------
+private fun MainActivity.diaryPage(): View {
+    val v = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(16)) }
+    backBar("NINJA'S DIARY", v)
+    val f = SimpleDateFormat("EEEE, MMMM d", Locale.getDefault())
+    val byDay = Engine.sorted().groupBy { Engine.dayNumber(it.firstSeen) }.toSortedMap(compareByDescending { it })
+    if (byDay.isEmpty()) v.addView(tv("\nNothing written yet. Go somewhere interesting.", 14f, Color.WHITE))
+    for ((day, list) in byDay) {
+        val date = f.format(Date(day.toLong() * 86_400_000L + 43_200_000L))
+        val kinds = list.groupingBy { it.type }.eachCount().entries.sortedByDescending { it.value }
+        val best = list.maxByOrNull { it.bestRssi }
+        val notable = list.filter { it.type.serious }.size
+        val sb = StringBuilder()
+        sb.append("Met ${list.size} new device${if (list.size == 1) "" else "s"}")
+        if (notable > 0) sb.append(", $notable worth a second look")
+        sb.append(".\n").append(kinds.joinToString(", ") { "${it.value} ${it.key.label.lowercase()}" }).append(".")
+        best?.let { sb.append("\nClosest call: a ${it.type.label.lowercase()} at ${it.bestRssi} dBm.") }
+        list.firstOrNull { it.following }?.let { sb.append("\nA ${it.type.label.lowercase()} kept following us.") }
+        v.addView(tv(date, 15f, MainActivity.CYAN, true).apply { setPadding(0, dp(12), 0, dp(2)) })
+        v.addView(tv(sb.toString(), 14f, Color.WHITE).apply { setPadding(dp(12), dp(6), dp(12), dp(6)); background = box(MainActivity.PANEL) })
+    }
+    val sc = ScrollView(this); sc.addView(v); return sc
+}
+
+// ---- WARDRIVE --------------------------------------------------------------------------
+private fun MainActivity.wardrivePage(): View {
+    val v = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(16)) }
+    backBar("WARDRIVE", v)
+    v.addView(tv("Logs every WiFi network and Bluetooth device heard, with where, in WiGLE's format: put them on the public map at wigle.net. Needs a location fix.", 13f, 0xFFBBBBBB.toInt()).apply { setPadding(0, dp(6), 0, dp(6)) })
+    val status = tv("", 14f, MainActivity.GREEN)
+    val toggle = btn("") {}
+    fun upd() {
+        toggle.text = if (Wardrive.on) "WARDRIVE: ON" else "WARDRIVE: OFF"
+        status.text = "${Wardrive.rows} rows this session · location: ${Locator.state}"
+    }
+    toggle.setOnClickListener { Wardrive.on = !Wardrive.on; if (Wardrive.on && !Engine.scanning) toast("Press START at the top to scan"); upd() }
+    v.addView(toggle); v.addView(status)
+    v.addView(tv("\nWIGLE ACCOUNT (wigle.net/account → API name and token)", 14f, MainActivity.CYAN, true))
+    val p = Engine.prefs()
+    val name = EditText(this).apply { hint = "API name (AID...)"; setText(p.getString("wigle_name", "")); setTextColor(Color.WHITE); setHintTextColor(0xFF777777.toInt()) }
+    val token = EditText(this).apply { hint = "API token"; setText(p.getString("wigle_token", "")); setTextColor(Color.WHITE); setHintTextColor(0xFF777777.toInt())
+        inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD }
+    v.addView(name); v.addView(token)
+    v.addView(tv("\nFILES", 14f, MainActivity.CYAN, true))
+    for (f in Wardrive.files().take(14)) {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val lines = try { f.useLines { it.count() } - 2 } catch (e: Exception) { 0 }
+        row.addView(tv("${f.name}\n$lines rows", 13f, Color.WHITE), lp(0, WRAP, 1f))
+        row.addView(btn("UPLOAD") {
+            val n = name.text.toString().trim(); val t = token.text.toString().trim()
+            if (n.isEmpty() || t.isEmpty()) { toast("Fill in your WiGLE API name and token"); return@btn }
+            p.edit().putString("wigle_name", n).putString("wigle_token", t).apply()
+            toast("Sending to WiGLE...")
+            Thread { val msg = Wardrive.upload(f, n, t); main.post { if (resumed) AlertDialog.Builder(this).setMessage(msg).setPositiveButton("OK", null).show() } }.start()
+        })
+        row.addView(btn("SHARE") {
+            val i = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/csv")
+                .putExtra(android.content.Intent.EXTRA_TEXT, f.readText()).putExtra(android.content.Intent.EXTRA_SUBJECT, f.name)
+            try { startActivity(android.content.Intent.createChooser(i, f.name)) } catch (e: Exception) { toast("Nothing to share with") }
+        }, lp(WRAP, WRAP).apply { setMargins(dp(6), 0, 0, 0) })
+        v.addView(row, lp(MATCH, WRAP).apply { setMargins(0, dp(4), 0, dp(4)) })
+    }
+    if (Wardrive.files().isEmpty()) v.addView(tv("No files yet.", 13f, 0xFF888888.toInt()))
+    extraRefresh = { upd() }
+    upd()
+    val sc = ScrollView(this); sc.addView(v); return sc
+}

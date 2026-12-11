@@ -175,10 +175,46 @@ class NinjaView(ctx: Context) : View(ctx) {
         val m = Path().apply { moveTo(cx, hy + 2.6f * s); lineTo(cx + 1.6f * s, hy + 4 * s); lineTo(cx, hy + 5.4f * s); lineTo(cx - 1.6f * s, hy + 4 * s); close() }
         p.color = suit; cv.drawPath(m, p)
 
+        // The ninja cat: patrols the floor beside him.
+        if (pet) cat(cv, cx, ground, s, now)
+
         // The speech bubble.
         val ln = line
         if (ln != null && now < lineUntil) bubble(cv, ln, cx, hy - 6 * s, w)
         postInvalidateOnAnimation()
+    }
+
+    var pet = true
+
+    private fun cat(cv: Canvas, cx: Float, ground: Float, s: Float, now: Long) {
+        val t = now / 4000.0
+        val x = cx + 27 * s * sin(t).toFloat() + (if (sin(t) > 0) 4 * s else -4 * s)
+        val dir = if (kotlin.math.cos(t) >= 0) 1f else -1f      // facing where it walks
+        val step = if ((now / 180) % 2 == 0L) 0.6f * s else 0f
+        val k = 0.55f * s
+        val y = ground
+        p.color = 0xFF151515.toInt()
+        // Tail, curling up behind.
+        p.style = Paint.Style.STROKE; p.strokeWidth = 1.6f * k; p.strokeCap = Paint.Cap.ROUND
+        val tail = Path().apply { moveTo(x - dir * 7 * k, y - 6 * k); quadTo(x - dir * 13 * k, y - 8 * k, x - dir * 11 * k, y - 15 * k) }
+        cv.drawPath(tail, p)
+        p.style = Paint.Style.FILL
+        // Legs, body, head, ears.
+        cv.drawRect(x - 6 * k, y - 4 * k, x - 4 * k, y - step, p)
+        cv.drawRect(x + 4 * k, y - 4 * k, x + 6 * k, y - (0.6f * s - step), p)
+        cv.drawOval(x - 8 * k, y - 10 * k, x + 8 * k, y - 3 * k, p)
+        val hx = x + dir * 8 * k; val hy = y - 11 * k
+        cv.drawCircle(hx, hy, 4.2f * k, p)
+        val ear = Path().apply {
+            moveTo(hx - 3.6f * k, hy - 2 * k); lineTo(hx - 2.6f * k, hy - 7 * k); lineTo(hx - 0.6f * k, hy - 3.4f * k); close()
+            moveTo(hx + 3.6f * k, hy - 2 * k); lineTo(hx + 2.6f * k, hy - 7 * k); lineTo(hx + 0.6f * k, hy - 3.4f * k); close()
+        }
+        cv.drawPath(ear, p)
+        // A scarf in the clan's colour, and green eyes.
+        p.color = clan.band; cv.drawRect(hx - 3.4f * k, hy + 2.6f * k, hx + 3.4f * k, hy + 4.2f * k, p)
+        p.color = 0xFF7CFC00.toInt()
+        cv.drawCircle(hx - 1.6f * k + dir * 0.6f * k, hy - 0.6f * k, 0.9f * k, p)
+        cv.drawCircle(hx + 1.6f * k + dir * 0.6f * k, hy - 0.6f * k, 0.9f * k, p)
     }
 
     private fun star(cv: Canvas, x: Float, y: Float, rr: Float, now: Long) {
