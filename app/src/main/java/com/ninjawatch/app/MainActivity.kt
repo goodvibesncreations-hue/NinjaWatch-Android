@@ -62,6 +62,7 @@ class MainActivity : Activity() {
     private lateinit var ninja: NinjaView
     private lateinit var countGrid: GridLayout
     private lateinit var latestText: TextView
+    private var homeProblems: LinearLayout? = null
     // Log
     private lateinit var logAdapter: LogAdapter
     private var logStatus: TextView? = null
@@ -112,7 +113,7 @@ class MainActivity : Activity() {
     private val ticker = object : Runnable {
         override fun run() {
             if (!resumed) return
-            if (page == 1 || page >= 10) refresh()
+            refresh()
             main.postDelayed(this, 2000)
         }
     }
@@ -234,6 +235,9 @@ class MainActivity : Activity() {
         ninja.setOnClickListener { ninja.jump(); ninja.say(idleLines.random()) }
         v.addView(ninja, if (land) lp(0, MATCH, 1f) else lp(MATCH, 0, 1.1f))
         val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(4), dp(8), dp(4)) }
+        val pc = problemCard(); homeProblems = pc
+        side.addView(pc, lp(MATCH, WRAP).apply { setMargins(0, 0, 0, dp(8)) })
+        fillProblems(pc)
         side.addView(tv("CAUGHT SO FAR", 14f, CYAN, true))
         countGrid = GridLayout(this).apply { columnCount = if (land) 3 else 4 }
         side.addView(countGrid, lp(MATCH, WRAP))
@@ -249,6 +253,7 @@ class MainActivity : Activity() {
 
     private fun refreshHome() {
         if (!::countGrid.isInitialized || page != 0) return
+        homeProblems?.let { fillProblems(it) }
         val counts = Engine.counts()
         countGrid.removeAllViews()
         for (t in DType.CATALOGUE) {

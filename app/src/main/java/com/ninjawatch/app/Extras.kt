@@ -66,6 +66,7 @@ private fun MainActivity.backBar(title: String, v: LinearLayout) {
 private fun MainActivity.scannerPage(): View {
     val v = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(8), dp(8), dp(8)) }
     backBar("SCANNER", v)
+    val pc = problemCard(); v.addView(pc, lp(MATCH, WRAP)); fillProblems(pc)
     val status = tv("", 12f, MainActivity.GREEN).apply { setPadding(dp(4), dp(6), dp(4), dp(6)) }
     v.addView(status)
     v.addView(tv("Tap any device to HUNT it. Pink = matched a signature.", 12f, 0xFFBBBBBB.toInt()))
@@ -75,6 +76,7 @@ private fun MainActivity.scannerPage(): View {
     var last = 0L
     extraRefresh = {
         val now = System.currentTimeMillis()
+        fillProblems(pc)
         val all = Engine.nearby()
         status.text = "Bluetooth: ${Engine.bleState} · ${all.count { it.src == "BLE" }} BLE · ${all.count { it.src == "BT" }} classic · ${all.count { it.src == "WIFI" }} WiFi"
         if (now - last > 1800) {
