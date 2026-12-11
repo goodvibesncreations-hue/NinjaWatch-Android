@@ -155,6 +155,19 @@ class MainActivity : Activity() {
         root.addView(col)
         buildOverlay()
         setContentView(root)
+        // Android 15 draws apps edge to edge, under the status bar and the
+        // navigation buttons: keep everything clear of them.
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            if (Build.VERSION.SDK_INT >= 30) {
+                val i = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+                v.setPadding(i.left, i.top, i.right, i.bottom)
+            } else {
+                @Suppress("DEPRECATION")
+                v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+            }
+            insets
+        }
+        root.requestApplyInsets()
         show(0)
     }
 
