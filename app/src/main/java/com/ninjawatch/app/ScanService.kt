@@ -60,7 +60,7 @@ class ScanService : Service() {
     private var bleStartedAt = 0L
     private var receiversOn = false
     private var noteId = 100
-    private val alertListener: (AlertEvent) -> Unit = { e -> notifyAlert(e.head, e.sub, e.det.type.color) }
+    private val alertListener: (AlertEvent) -> Unit = { e -> notifyAlert(e.head, e.sub, e.det.type.color); Squad.forward(e) }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -69,6 +69,7 @@ class ScanService : Service() {
         instance = this
         Engine.init(this)
         Wardrive.init(this)
+        Squad.init(this)
         channels()
         bt = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
         wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
@@ -104,8 +105,10 @@ class ScanService : Service() {
         startReceivers()
         Locator.start(this)
         main.post(cycle)
+        Squad.onMessage = { from, text -> notifyAlert("💬 $from", text, 0xFF01CDFE.toInt()) }
+        Squad.start()
         if (Engine.prefs().getBoolean("sky_alerts", true)) {
-            Sky.onAlert = { h, s -> main.post { notifyAlert("✈ $h", s, 0xFFFFA500.toInt()) } }
+            Sky.onAlert = { h, s -> main.post { notifyAlert("✈ $h", s, 0xFFFFA500.toInt()); Squad.forwardSky(h) } }
             Sky.start()
         }
         Engine.changed()
@@ -118,6 +121,7 @@ class ScanService : Service() {
         stopBle()
         if (receiversOn) { try { unregisterReceiver(receiver) } catch (e: Exception) { } ; receiversOn = false }
         Locator.stop()
+        Squad.stop(); Squad.onMessage = null
         Sky.stop(); Sky.onAlert = null
         Engine.changed()
     }
@@ -138,6 +142,8 @@ class ScanService : Service() {
     private fun handleBle(r: ScanResult) {
         Engine.scansBle++
         val raw = r.scanRecord?.bytes ?: return
+        // A NinjaWatch board (or another tablet) in the squad: not a detection.
+        if (Squad.onAdvert(r.device.address, raw, r.rssi)) { Engine.heard(r.device.address, "", r.rssi, "NinjaWatch", "BLE", false); return }
         val m = Sig.matchBle(raw)
         val u = Sig.uuids16(raw)
         val what = m?.let { it.type.label + " " + it.vendor }

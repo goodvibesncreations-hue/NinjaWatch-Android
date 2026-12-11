@@ -31,6 +31,7 @@ fun MainActivity.morePage(): View {
         Triple("DIARY", 16, "What each day turned up"),
         Triple("WARDRIVE", 17, "Map networks for WiGLE"),
         Triple("SDR RADIO", 18, "Tire sensors and planes from a USB stick"),
+        Triple("CYD LINK", 19, "Messages and alerts with your CYD"),
     )
     for ((name, id, about) in items) {
         val b = btn("$name\n$about", if (id == 11) MainActivity.PINK else MainActivity.CYAN) {
@@ -40,7 +41,6 @@ fun MainActivity.morePage(): View {
         grid.addView(b, GridLayout.LayoutParams().apply { width = 0; columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f); setMargins(dp(4), dp(4), dp(4), dp(4)) })
     }
     v.addView(grid)
-    v.addView(tv("\nMessaging with your NinjaWatch board, and seeing everything it catches on this screen, arrive with the CYD link.", 13f, 0xFFBBBBBB.toInt()))
     val sc = ScrollView(this); sc.addView(v); return sc
 }
 
@@ -54,6 +54,7 @@ fun MainActivity.extraPage(id: Int): View = when (id) {
     16 -> diaryPage()
     17 -> wardrivePage()
     18 -> radioPage()
+    19 -> linkPage()
     else -> morePage()
 }
 
@@ -344,5 +345,104 @@ private fun MainActivity.radioPage(): View {
         for ((b, m) in modeBtns) b.background = box(if (Sdr.mode == m) 0xFF3A1060.toInt() else MainActivity.PANEL, if (Sdr.mode == m) MainActivity.PINK else MainActivity.CYAN, 8)
         list.text = synchronized(Sdr.recentTpms) { if (Sdr.recentTpms.isEmpty()) "None yet. Tire sensors mostly transmit while the car is moving." else Sdr.recentTpms.joinToString("\n") }
     }
+    val sc = ScrollView(this); sc.addView(v); return sc
+}
+
+// ---- CYD LINK: the tablet in the boards' squad, over Bluetooth --------------------------
+private fun MainActivity.linkPage(): View {
+    val v = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(16)) }
+    backBar("CYD LINK", v)
+    Squad.init(this)
+    val grey = 0xFFBBBBBB.toInt()
+    v.addView(tv("Talks to your NinjaWatch CYD over Bluetooth, no cable. Messages both ways, its heads-ups here, and this tablet's alerts (tire sensors, planes, trackers) on the CYD's screen. The CYD needs the same squad phrase.", 13f, grey).apply { setPadding(0, dp(6), 0, dp(6)) })
+    val status = tv("", 14f, MainActivity.GREEN)
+    val toggle = btn("") {}
+    v.addView(toggle); v.addView(status)
+
+    v.addView(tv("\nSQUAD PHRASE", 14f, MainActivity.CYAN, true))
+    v.addView(tv("On the CYD: SETTINGS → NINJAMESH → PHRASE. Type its five words here.", 12f, grey))
+    val phraseTv = tv("", 13f, Color.WHITE)
+    v.addView(phraseTv)
+    val phrase = EditText(this).apply { hint = "FIVE WORDS FROM THE CYD"; setTextColor(Color.WHITE); setHintTextColor(0xFF777777.toInt())
+        inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS }
+    v.addView(phrase)
+    val prow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+    prow.addView(btn("SET PHRASE", MainActivity.YELLOW) {
+        toast("Checking the phrase...")
+        Squad.setPhrase(phrase.text.toString()) { err ->
+            if (err != null) AlertDialog.Builder(this).setMessage(err).setPositiveButton("OK", null).show()
+            else { phrase.setText(""); toast("Phrase set") }
+        }
+    })
+    prow.addView(btn("FORGET", MainActivity.PINK) { Squad.forget() }, lp(WRAP, WRAP).apply { setMargins(dp(8), 0, 0, 0) })
+    v.addView(prow)
+
+    v.addView(tv("\nTHIS TABLET'S NAME ON THE CYD", 14f, MainActivity.CYAN, true))
+    val name = EditText(this).apply { setText(Squad.myName); setTextColor(Color.WHITE)
+        filters = arrayOf(android.text.InputFilter.LengthFilter(12), android.text.InputFilter.AllCaps()) }
+    val nrow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+    nrow.addView(name, lp(0, WRAP, 1f))
+    nrow.addView(btn("SAVE") { Squad.setName(name.text.toString()); toast("Name saved") })
+    v.addView(nrow)
+
+    fun opt(key: String, label: String, get: () -> Boolean): View = btn("") {}.also { b ->
+        fun upd() { b.text = (if (get()) "☑ " else "☐ ") + label }
+        b.setOnClickListener { Squad.set(key, !get()); upd() }; upd()
+    }
+    v.addView(opt("sq_alerts", "SEND MY ALERTS TO THE CYD") { Squad.sendAlerts })
+    v.addView(opt("sq_sky", "SEND SKY ALERTS TO THE CYD") { Squad.sendSky })
+    v.addView(opt("sq_fix", "SHARE MY LOCATION WITH THE CYD") { Squad.shareFix })
+
+    v.addView(tv("\nBOARDS NEARBY", 14f, MainActivity.CYAN, true))
+    val boards = tv("", 13f, Color.WHITE)
+    v.addView(boards)
+
+    v.addView(tv("\nMESSAGES", 14f, MainActivity.CYAN, true))
+    val msgs = tv("", 14f, Color.WHITE)
+    v.addView(msgs)
+    val input = EditText(this).apply { hint = "MESSAGE (48 LETTERS)"; setTextColor(Color.WHITE); setHintTextColor(0xFF777777.toInt())
+        filters = arrayOf(android.text.InputFilter.LengthFilter(48), android.text.InputFilter.AllCaps()) }
+    v.addView(input)
+    val srow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+    srow.addView(btn("SEND", MainActivity.GREEN) {
+        val err = Squad.send(input.text.toString())
+        if (err != null) toast(err) else input.setText("")
+    })
+    srow.addView(btn("QUICK LINES") {
+        AlertDialog.Builder(this).setItems(MeshTables.CANNED.map { it as CharSequence }.toTypedArray()) { _, i -> Squad.sendCanned(i)?.let { toast(it) } }.show()
+    }, lp(WRAP, WRAP).apply { setMargins(dp(8), 0, 0, 0) })
+    srow.addView(btn("CLEAR", MainActivity.PINK) { Squad.clearInbox() }, lp(WRAP, WRAP).apply { setMargins(dp(8), 0, 0, 0) })
+    v.addView(srow)
+
+    val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+    fun upd() {
+        toggle.text = if (Squad.on) "CYD LINK: ON" else "CYD LINK: OFF"
+        status.text = when {
+            !Squad.on -> "off"
+            !Engine.scanning -> "press START at the top: the link runs with the scanner"
+            else -> Squad.status
+        }
+        phraseTv.text = if (Squad.phrase.isEmpty()) "No phrase yet." else "Phrase set: " + Squad.phrase.split(" ").first() + " ••• (" + Squad.phrase.split(" ").size + " words)"
+        val now = System.currentTimeMillis()
+        val bl = Squad.boards.values.filter { now - it.last < 120_000 }.sortedByDescending { it.rssi }
+        boards.text = if (bl.isEmpty()) "None heard yet. On the CYD: SETTINGS → NINJAMESH, turn DETECT, TRANSMIT and MESSAGES on." else bl.joinToString("\n") {
+            (if (it.phone) "📱 " else "▣ ") + it.name + "  ${it.rssi} dBm  " +
+                when { Squad.phrase.isEmpty() -> ""; it.member -> "✓ in your squad"; else -> "(no squad message heard yet)" }
+        }
+        msgs.text = if (Squad.inbox.isEmpty()) "No messages yet." else Squad.inbox.takeLast(30).joinToString("\n") {
+            fmt.format(Date(it.at)) + (if (it.mine) "  › " else "  ‹ ") + it.from + ": " + it.text
+        }
+    }
+    toggle.setOnClickListener {
+        Squad.setOn(!Squad.on)
+        if (Squad.on && android.os.Build.VERSION.SDK_INT >= 31 &&
+            checkSelfPermission(android.Manifest.permission.BLUETOOTH_ADVERTISE) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(android.Manifest.permission.BLUETOOTH_ADVERTISE), 77)
+        if (Squad.on && !Engine.scanning) toast("Press START at the top to scan")
+        upd()
+    }
+    upd()
+    extraRefresh = { upd() }
+    Squad.onChange = { if (page == 19) upd() }
     val sc = ScrollView(this); sc.addView(v); return sc
 }
