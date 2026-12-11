@@ -82,6 +82,29 @@ object Engine {
     var location: Location? = null
     var scanning = false
     var scansWifi = 0; var scansBle = 0L; var lastWifiScan = 0L
+    @Volatile var bleState = "not started"
+    @Volatile var wifiCount = 0
+
+    // Everything heard over Bluetooth LE lately, matched or not: the NEARBY
+    // view, for checking that the scanner hears a device at all.
+    class Raw(val mac: String) { var name = ""; var rssi = -100; var last = 0L; var what = ""; var count = 0 }
+    val raw = LinkedHashMap<String, Raw>()
+    @Synchronized
+    fun heard(mac: String, name: String, rssi: Int, what: String) {
+        val r = raw.getOrPut(mac) { Raw(mac) }
+        if (name.isNotEmpty()) r.name = name
+        r.rssi = rssi; r.last = System.currentTimeMillis(); r.count++
+        if (what.isNotEmpty()) r.what = what
+        if (raw.size > 400) {
+            val cut = System.currentTimeMillis() - 120_000
+            raw.values.removeAll { it.last < cut }
+        }
+    }
+    @Synchronized
+    fun nearby(): List<Raw> {
+        val cut = System.currentTimeMillis() - 60_000
+        return raw.values.filter { it.last >= cut }.sortedByDescending { it.rssi }
+    }
 
     private val listeners = ArrayList<() -> Unit>()
     private val alertListeners = ArrayList<(AlertEvent) -> Unit>()

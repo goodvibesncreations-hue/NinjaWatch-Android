@@ -56,6 +56,7 @@ class ScanService : Service() {
     private var wifi: WifiManager? = null
     private var locMgr: LocationManager? = null
     private var bleOn = false
+    private var extended = true
     private var receiversOn = false
     private var noteId = 100
     private val alertListener: (AlertEvent) -> Unit = { e -> notifyAlert(e.head, e.sub, e.det.type.color) }
@@ -123,28 +124,41 @@ class ScanService : Service() {
     private val bleCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, r: ScanResult) { handleBle(r) }
         override fun onBatchScanResults(results: MutableList<ScanResult>) { for (r in results) handleBle(r) }
-        override fun onScanFailed(errorCode: Int) { bleOn = false; main.postDelayed({ startBle() }, 10_000) }
+        override fun onScanFailed(errorCode: Int) {
+            bleOn = false
+            Engine.bleState = "failed (code $errorCode)" + if (extended) ", retrying in basic mode" else ""
+            // Some tablets' radios refuse the extended-advert scan: fall back.
+            extended = false
+            main.postDelayed({ startBle() }, 3_000)
+        }
     }
 
     private fun handleBle(r: ScanResult) {
         Engine.scansBle++
         val raw = r.scanRecord?.bytes ?: return
-        val m = Sig.matchBle(raw) ?: return
-        Engine.report(r.device.address, "BLE", m, r.rssi)
+        val m = Sig.matchBle(raw)
+        val u = Sig.uuids16(raw)
+        val what = m?.let { it.type.label + " " + it.vendor }
+            ?: if (u.isNotEmpty()) u.joinToString(" ") { String.format("%04X", it) } else ""
+        Engine.heard(r.device.address, Sig.name(raw), r.rssi, what)
+        if (m != null) Engine.report(r.device.address, "BLE", m, r.rssi)
     }
 
     @SuppressLint("MissingPermission")
     private fun startBle() {
         if (bleOn) return
-        val a = bt ?: return
-        if (!a.isEnabled) return
-        if (Build.VERSION.SDK_INT >= 31 && !has(this, Manifest.permission.BLUETOOTH_SCAN)) return
-        val s = a.bluetoothLeScanner ?: return
+        val a = bt ?: run { Engine.bleState = "no Bluetooth on this device"; return }
+        if (!a.isEnabled) { Engine.bleState = "Bluetooth is off"; return }
+        if (Build.VERSION.SDK_INT >= 31 && !has(this, Manifest.permission.BLUETOOTH_SCAN)) { Engine.bleState = "no Nearby devices permission"; return }
+        val s = a.bluetoothLeScanner ?: run { Engine.bleState = "scanner not ready"; return }
         val b = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
         // Extended adverts and the long-range PHY where the radio has them: Remote ID
         // drones broadcast on both.
-        if (a.isLeExtendedAdvertisingSupported) b.setLegacy(false).setPhy(ScanSettings.PHY_LE_ALL_SUPPORTED)
-        try { s.startScan(null, b.build(), bleCallback); bleOn = true } catch (e: Exception) { }
+        if (extended && a.isLeExtendedAdvertisingSupported) b.setLegacy(false).setPhy(ScanSettings.PHY_LE_ALL_SUPPORTED)
+        try {
+            s.startScan(null, b.build(), bleCallback); bleOn = true
+            Engine.bleState = if (extended && a.isLeExtendedAdvertisingSupported) "scanning (extended)" else "scanning"
+        } catch (e: Exception) { Engine.bleState = "could not start: ${e.javaClass.simpleName}" }
     }
 
     @SuppressLint("MissingPermission")
@@ -230,6 +244,7 @@ class ScanService : Service() {
     private fun wifiResults() {
         val results = try { wifi?.scanResults } catch (e: Exception) { null } ?: return
         Engine.scansWifi++
+        Engine.wifiCount = results.size
         val words = Engine.myWords.map { it.lowercase() }
         val bySsid = HashMap<String, HashSet<String>>()
         for (r in results) {

@@ -62,6 +62,8 @@ class MainActivity : Activity() {
     private lateinit var latestText: TextView
     // Log
     private lateinit var logAdapter: LogAdapter
+    private var logStatus: TextView? = null
+    private var showNearby = false
     // Sky
     private var radar: RadarView? = null
     private var skyStatus: TextView? = null
@@ -99,10 +101,21 @@ class MainActivity : Activity() {
         Sky.onUpdate = { main.post { refreshSky() } }
         if (page == 2) Sky.start()
         refresh()
+        main.post(ticker)
+    }
+
+    // The LOG's status line and NEARBY list move without a catch to prompt them.
+    private val ticker = object : Runnable {
+        override fun run() {
+            if (!resumed) return
+            if (page == 1) refresh()
+            main.postDelayed(this, 2000)
+        }
     }
 
     override fun onPause() {
         resumed = false
+        main.removeCallbacks(ticker)
         Engine.removeListener(onChange)
         Engine.removeAlertListener(onAlert)
         Sky.onUpdate = null
@@ -254,23 +267,42 @@ class MainActivity : Activity() {
                 .setPositiveButton("CLEAR") { _, _ -> Engine.clear() }.setNegativeButton("Cancel", null).show()
         }, lp(0, WRAP, 1f))
         v.addView(bar, lp(MATCH, WRAP))
+        // What the scanners are doing, and a switch to everything heard nearby.
+        logStatus = tv("", 12f, GREEN).apply { setPadding(dp(4), dp(8), dp(4), dp(4)) }
+        v.addView(logStatus)
+        val toggle = btn(if (showNearby) "SHOW CATCHES" else "SHOW ALL NEARBY (TEST)", YELLOW) {}
+        toggle.setOnClickListener { showNearby = !showNearby; show(1) }
+        v.addView(toggle, lp(MATCH, WRAP))
         val list = ListView(this).apply { divider = null; dividerHeight = dp(4) }
         logAdapter = LogAdapter()
         list.adapter = logAdapter
-        list.setOnItemClickListener { _, _, pos, _ -> detail(logAdapter.items[pos]) }
+        list.setOnItemClickListener { _, _, pos, _ -> if (!showNearby) detail(logAdapter.items[pos]) }
         v.addView(list, lp(MATCH, 0, 1f))
         return v
     }
 
     inner class LogAdapter : BaseAdapter() {
         var items: List<Det> = emptyList()
-        fun update() { items = Engine.sorted(); notifyDataSetChanged() }
-        override fun getCount() = items.size
-        override fun getItem(p: Int) = items[p]
+        var raw: List<Engine.Raw> = emptyList()
+        fun update() {
+            if (showNearby) raw = Engine.nearby() else items = Engine.sorted()
+            notifyDataSetChanged()
+        }
+        override fun getCount() = if (showNearby) raw.size else items.size
+        override fun getItem(p: Int): Any = if (showNearby) raw[p] else items[p]
         override fun getItemId(p: Int) = p.toLong()
         override fun getView(p: Int, cv: View?, parent: ViewGroup): View {
-            val d = items[p]
             val t = (cv as? TextView) ?: tv("", 14f).apply { setPadding(dp(12), dp(8), dp(12), dp(8)) }
+            if (showNearby) {
+                val r = raw[p]
+                t.text = "${if (r.name.isNotEmpty()) r.name else "(no name)"}  ${r.rssi} dBm\n${r.mac} · ${r.count}x · ${ago(r.last)}" +
+                    if (r.what.isNotEmpty()) "\n${r.what}" else ""
+                val matched = r.what.isNotEmpty() && !r.what[0].isDigit()
+                t.setTextColor(if (matched) PINK else 0xFFCCCCCC.toInt())
+                t.background = box(PANEL, if (matched) PINK else 0xFF333333.toInt(), 8)
+                return t
+            }
+            val d = items[p]
             val flags = (if (Engine.watched(d.key)) " ★WATCH" else "") + (if (d.following) " ⚠FOLLOWING" else "") +
                 (if (d.owner == Owner.AWAY) " AWAY FROM OWNER" else if (d.owner == Owner.WITH) " WITH OWNER" else "")
             t.text = "${d.type.label}$flags\n${d.vendor}${if (d.name.isNotEmpty() && d.name != d.vendor) " · " + d.name else ""}\n" +
@@ -448,7 +480,11 @@ class MainActivity : Activity() {
         powerBtn.text = if (Engine.scanning) "STOP" else "START"
         when (page) {
             0 -> refreshHome()
-            1 -> if (::logAdapter.isInitialized) logAdapter.update()
+            1 -> {
+                if (::logAdapter.isInitialized) logAdapter.update()
+                val w = if (Engine.lastWifiScan > 0) "${Engine.wifiCount} networks, scanned ${ago(Engine.lastWifiScan)}" else "not scanned yet"
+                logStatus?.text = "Bluetooth: ${Engine.bleState} · ${Engine.scansBle} adverts · ${Engine.nearby().size} devices nearby\nWi-Fi: $w"
+            }
             2 -> refreshSky()
         }
     }
