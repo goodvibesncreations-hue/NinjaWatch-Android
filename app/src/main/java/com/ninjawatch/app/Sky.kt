@@ -58,26 +58,47 @@ object Sky {
         thread?.quitSafely(); thread = null; handler = null
     }
 
+    // ADSB.lol allows 500 requests a day without a key (HTTP 429 after that),
+    // so: every 30 s while the SKY screen is open, every 5 min in the
+    // background for alerts. A key (SETTINGS) raises the allowance.
+    @Volatile var screenOpen = false
+    private var lastFetch = 0L
+    private var blockedUntil = 0L
     private val tick = object : Runnable {
         override fun run() {
             if (!running) return
-            fetch()
-            handler?.postDelayed(this, 10_000)
+            val gap = if (screenOpen) 30_000L else 300_000L
+            if (System.currentTimeMillis() - lastFetch >= gap - 500) fetch()
+            handler?.postDelayed(this, 5_000)
         }
     }
 
-    fun refreshNow() { handler?.post { fetch() } }
+    fun refreshNow() { handler?.post { if (System.currentTimeMillis() - lastFetch > 10_000) fetch() } }
 
     private fun fetch() {
         Engine.location?.let { homeLat = it.latitude; homeLon = it.longitude }
         if (!hasHome()) { status = "Waiting for your location..."; onUpdate?.invoke(); return }
+        val nowMs = System.currentTimeMillis()
+        if (nowMs < blockedUntil) {
+            status = "ADSB.lol's daily limit is used up. Back in ${((blockedUntil - nowMs) / 60_000) + 1} min (or add a free key in SETTINGS)."
+            onUpdate?.invoke(); return
+        }
+        lastFetch = nowMs
         val url = String.format(java.util.Locale.US, "%s/v2/point/%.4f/%.4f/%d", feed, homeLat, homeLon, rangeNm)
         try {
             val c = URL(url).openConnection() as HttpURLConnection
             c.connectTimeout = 8000; c.readTimeout = 10000
             c.setRequestProperty("User-Agent", "NinjaWatch-Android/" + BuildConfigLite.VERSION)
             c.setRequestProperty("Accept", "application/json")
+            val key = try { Engine.prefs().getString("adsb_key", "") ?: "" } catch (e: Exception) { "" }
+            if (key.isNotBlank()) c.setRequestProperty("x-api-key", key.trim())
             val code = c.responseCode
+            if (code == 429) {
+                val wait = (c.getHeaderField("Retry-After")?.trim()?.toLongOrNull() ?: 3600L).coerceIn(60L, 86_400L)
+                blockedUntil = System.currentTimeMillis() + wait * 1000
+                status = "ADSB.lol's daily limit is used up. Back in ${wait / 60 + 1} min (or add a free key in SETTINGS)."
+                c.disconnect(); onUpdate?.invoke(); return
+            }
             if (code != 200) { status = "Feed said HTTP $code"; c.disconnect(); onUpdate?.invoke(); return }
             val body = c.inputStream.bufferedReader().use { it.readText() }
             c.disconnect()

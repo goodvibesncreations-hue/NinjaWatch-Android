@@ -102,7 +102,7 @@ class MainActivity : Activity() {
         Engine.addListener(onChange)
         Engine.addAlertListener(onAlert)
         Sky.onUpdate = { main.post { refreshSky() } }
-        if (page == 2) Sky.start()
+        if (page == 2) { Sky.screenOpen = true; Sky.start(); Sky.refreshNow() }
         Locator.start(this)
         refresh()
         main.post(ticker)
@@ -120,6 +120,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         resumed = false
+        Sky.screenOpen = false
         Locator.stop()
         Lock.paused()
         hunt?.stopSound()
@@ -218,11 +219,12 @@ class MainActivity : Activity() {
         when (i) {
             0 -> content.addView(homePage())
             1 -> content.addView(logPage())
-            2 -> { content.addView(skyPage()); Sky.start(); Sky.refreshNow() }
+            2 -> { content.addView(skyPage()); Sky.screenOpen = true; Sky.start(); Sky.refreshNow() }
             3 -> content.addView(morePage())
             4 -> content.addView(settingsPage())
             else -> content.addView(extraPage(i))
         }
+        if (i != 2) Sky.screenOpen = false
         if (i != 2 && !(Engine.scanning && Engine.prefs().getBoolean("sky_alerts", true))) Sky.stop()
         refresh()
     }
@@ -489,6 +491,16 @@ class MainActivity : Activity() {
         v.addView(btn("OPEN LOCATION SETTINGS") {
             try { startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) } catch (e: Exception) { }
         })
+
+        head("SKY RADAR FEED")
+        note("Aircraft come from ADSB.lol, which allows 500 requests a day without a key: the radar refreshes every 30 s while open, and checks every 5 min in the background. A free key (adsb.lol → API) raises the limit.")
+        val akey = EditText(this).apply { hint = "ADSB.lol API key (optional)"; setText(Engine.prefs().getString("adsb_key", "")); setTextColor(Color.WHITE); setHintTextColor(0xFF777777.toInt()) }
+        akey.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { Engine.prefs().edit().putString("adsb_key", s?.toString()?.trim() ?: "").apply() }
+        })
+        v.addView(akey)
 
         head("LOOK AND FEEL")
         val styles = listOf("NEON", "CLASSIC", "RETRO 95")
