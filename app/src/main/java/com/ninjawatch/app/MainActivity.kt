@@ -213,7 +213,7 @@ class MainActivity : Activity() {
         val navIdx = if (i >= 10) 3 else i
         navButtons.forEachIndexed { k, b -> b.background = box(if (k == navIdx) 0xFF3A1060.toInt() else PANEL, if (k == navIdx) PINK else CYAN, 8) }
         content.removeAllViews()
-        radar = null; skyStatus = null; skyDetail = null; skyAdapter = null; logStatus = null
+        radar = null; skyStatus = null; skyDetail = null; skyAdapter = null; logStatus = null; shownPlane = null
         extraRefresh = null
         hunt?.stopSound(); hunt = null
         when (i) {
@@ -407,19 +407,33 @@ class MainActivity : Activity() {
         val ad = SkyAdapter(); skyAdapter = ad; list.adapter = ad
         list.setOnItemClickListener { _, _, pos, _ -> val a = ad.items[pos]; r.selected = a.hex; showPlane(a) }
         side.addView(list, lp(MATCH, 0, 1f))
-        side.addView(tv("Aircraft data: ADSB.lol, ODbL", 10f, PURPLE))
+        side.addView(tv("Aircraft data: ADSB.lol, ODbL · routes: adsbdb.com", 10f, PURPLE))
+        Routes.init(this)
+        Routes.onFound = { if (page == 2) { skyAdapter?.notifyDataSetChanged(); shownPlane?.let { showPlane(it) } } }
         r.onSelect = { a -> showPlane(a) }
         v.addView(side, if (land) lp(0, MATCH, 1f) else lp(MATCH, 0, 1f))
         return v
     }
 
+    private var shownPlane: Sky.Aircraft? = null
+
+    private fun routeText(a: Sky.Aircraft): String {
+        if (a.call.isEmpty()) return ""
+        val r = Routes.get(a.call) ?: return ""
+        fun ap(x: Routes.Airport) = (if (x.city.isNotEmpty()) x.city else x.name) + " (" + x.code + ")"
+        return (if (r.airline.isNotEmpty()) "\n" + r.airline else "") +
+            "\nFrom " + ap(r.from) + (r.via?.let { "\nVia " + ap(it) } ?: "") + "\nTo " + ap(r.to) +
+            (if (!Routes.plausible(r, a)) "\n(the route on file for ${a.call} may be out of date: it's off that path)" else "")
+    }
+
     private fun showPlane(a: Sky.Aircraft?) {
+        shownPlane = a
         val t = skyDetail ?: return
         if (a == null) { t.text = "Tap a plane on the radar or in the list."; t.setTextColor(Color.WHITE); return }
         val alt = when { a.ground -> "on the ground"; a.altFt != null -> "${a.altFt} ft"; else -> "altitude unknown" }
         t.text = "${a.name()}  ${a.type}${if (a.reg.isNotEmpty() && a.reg != a.call) "  " + a.reg else ""}\n" +
             "$alt${if (a.vr != 0) (if (a.vr > 0) ", climbing " else ", descending ") + Math.abs(a.vr) + " fpm" else ""}\n" +
-            "${a.gs} kt, heading ${if (a.track >= 0) a.track else 0}°" +
+            "${a.gs} kt, heading ${if (a.track >= 0) a.track else 0}°" + routeText(a) +
             (if (a.hasPos) String.format(java.util.Locale.US, "\n%.1f nm %s of you", a.dist, Sky.compass8(a.bearing)) else "") +
             (if (a.squawk.isNotEmpty()) "\nSquawk ${a.squawk}" else "") +
             (if (a.flags != 0) "\n" + Sky.flagWords(a) else "") + "\nHex ${a.hex.uppercase()}"
@@ -437,7 +451,9 @@ class MainActivity : Activity() {
             val t = (cv as? TextView) ?: tv("", 14f).apply { setPadding(dp(8), dp(4), dp(8), dp(4)) }
             val alt = when { a.ground -> "GND"; a.altFt != null -> if (a.altFt!! >= 18000) "FL${a.altFt!! / 100}" else "${a.altFt}"; else -> "---" }
             val dist = if (a.hasPos) String.format(java.util.Locale.US, "%.0f%s", a.dist, Sky.compass8(a.bearing)) else "--"
-            t.text = String.format(java.util.Locale.US, "%-9s %6s %5s %s", a.name(), alt, dist, if (a.flags != 0) Sky.flagWords(a) else a.type)
+            val route = if (a.call.isNotEmpty()) Routes.get(a.call)?.let { Routes.short(it) } else null
+            t.text = String.format(java.util.Locale.US, "%-9s %6s %5s %s", a.name(), alt, dist,
+                if (a.flags != 0) Sky.flagWords(a) else if (route != null) route + " " + a.type else a.type)
             t.setTextColor(Sky.colorFor(a))
             return t
         }
