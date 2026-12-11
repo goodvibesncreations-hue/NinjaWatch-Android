@@ -70,6 +70,7 @@ class ScanService : Service() {
         Engine.init(this)
         Wardrive.init(this)
         Squad.init(this)
+        Cams.init(this)
         channels()
         bt = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
         wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
@@ -107,6 +108,10 @@ class ScanService : Service() {
         main.post(cycle)
         Squad.onMessage = { from, text -> notifyAlert("💬 $from", text, 0xFF01CDFE.toInt()) }
         Squad.start()
+        Cams.onWarn = { h, sub ->
+            notifyAlert("📷 $h", sub, 0xFFFF2A6D.toInt())
+            if (Squad.on && Squad.sendAlerts) Squad.send("CAMERA AHEAD " + sub, log = false)
+        }
         if (Engine.prefs().getBoolean("sky_alerts", true)) {
             Sky.onAlert = { h, s -> main.post { notifyAlert("✈ $h", s, 0xFFFFA500.toInt()); Squad.forwardSky(h) } }
             Sky.start()
@@ -121,7 +126,7 @@ class ScanService : Service() {
         stopBle()
         if (receiversOn) { try { unregisterReceiver(receiver) } catch (e: Exception) { } ; receiversOn = false }
         Locator.stop()
-        Squad.stop(); Squad.onMessage = null
+        Squad.stop(); Squad.onMessage = null; Cams.onWarn = null
         Sky.stop(); Sky.onAlert = null
         Engine.changed()
     }

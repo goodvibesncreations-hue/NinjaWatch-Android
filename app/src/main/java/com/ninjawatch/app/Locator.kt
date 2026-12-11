@@ -34,6 +34,7 @@ object Locator {
         if (cur == null || l.time > cur.time + 20_000 || (l.time >= cur.time - 20_000 && l.accuracy <= cur.accuracy) ||
             cur.provider == "manual") {
             Engine.location = l
+            Cams.onLocation(l)
             state = "${l.provider?.uppercase() ?: "?"} fix, ±${l.accuracy.toInt()} m"
             Engine.changed()
         }

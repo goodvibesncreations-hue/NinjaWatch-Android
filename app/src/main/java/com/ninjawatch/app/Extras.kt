@@ -32,6 +32,7 @@ fun MainActivity.morePage(): View {
         Triple("WARDRIVE", 17, "Map networks for WiGLE"),
         Triple("SDR RADIO", 18, "Tire sensors and planes from a USB stick"),
         Triple("CYD LINK", 19, "Messages and alerts with your CYD"),
+        Triple("CAMERA MAP", 20, "Mapped plate cameras near you, with warnings"),
     )
     for ((name, id, about) in items) {
         val b = btn("$name\n$about", if (id == 11) MainActivity.PINK else MainActivity.CYAN) {
@@ -55,6 +56,7 @@ fun MainActivity.extraPage(id: Int): View = when (id) {
     17 -> wardrivePage()
     18 -> radioPage()
     19 -> linkPage()
+    20 -> camPage()
     else -> morePage()
 }
 
@@ -444,5 +446,89 @@ private fun MainActivity.linkPage(): View {
     upd()
     extraRefresh = { upd() }
     Squad.onChange = { if (page == 19) upd() }
+    val sc = ScrollView(this); sc.addView(v); return sc
+}
+
+// ---- CAMERA MAP: mapped plate-reader cameras around you ------------------------------------
+private class CamMapView(c: android.content.Context) : View(c) {
+    var here: android.location.Location? = null
+    var cams: List<Cams.Cam> = emptyList()
+    var rangeM = 3_200.0                      // 2 miles
+    private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    override fun onDraw(cv: android.graphics.Canvas) {
+        val w = width.toFloat(); val h = height.toFloat(); val cx = w / 2; val cy = h / 2
+        val r = minOf(w, h) / 2 - 8
+        cv.drawColor(0xFF0A0418.toInt())
+        p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 2f; p.color = 0xFF3A1060.toInt()
+        for (k in 1..4) cv.drawCircle(cx, cy, r * k / 4, p)
+        p.style = android.graphics.Paint.Style.FILL; p.textSize = 22f; p.color = 0xFF8855CC.toInt()
+        cv.drawText("N", cx - 7, cy - r + 22, p)
+        cv.drawText("½ mi rings", 8f, h - 10, p)
+        val l = here
+        if (l == null) { p.color = Color.WHITE; cv.drawText("waiting for location", cx - 110, cy, p); return }
+        for (c in cams) {
+            if (c.dist > rangeM) continue
+            val d = (c.dist / rangeM * r).toFloat(); val a = Math.toRadians(c.bearing)
+            val x = cx + d * Math.sin(a).toFloat(); val y = cy - d * Math.cos(a).toFloat()
+            p.color = 0xFFFF2A6D.toInt(); cv.drawCircle(x, y, 9f, p)
+            c.dir?.let { dir ->
+                val da = Math.toRadians(dir.toDouble())
+                p.strokeWidth = 3f
+                cv.drawLine(x, y, x + 22 * Math.sin(da).toFloat(), y - 22 * Math.cos(da).toFloat(), p)
+            }
+        }
+        // You, pointing the way you're going.
+        p.color = 0xFF05FFA1.toInt(); cv.drawCircle(cx, cy, 10f, p)
+        if (l.hasBearing() && l.hasSpeed() && l.speed > 1f) {
+            val a = Math.toRadians(l.bearing.toDouble()); p.strokeWidth = 4f
+            cv.drawLine(cx, cy, cx + 30 * Math.sin(a).toFloat(), cy - 30 * Math.cos(a).toFloat(), p)
+        }
+    }
+}
+
+private fun MainActivity.camPage(): View {
+    Cams.init(this)
+    val v = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(16)) }
+    backBar("CAMERA MAP", v)
+    v.addView(tv("License plate cameras (Flock and others) that people have mapped in OpenStreetMap, the same data DeFlock collects. Saved on this tablet; refreshed when you travel 20 miles or once a week (about 100-300 KB). Cameras nobody has mapped yet only show up through the Bluetooth scan.", 13f, 0xFFBBBBBB.toInt()).apply { setPadding(0, dp(6), 0, dp(6)) })
+    val status = tv("", 14f, MainActivity.GREEN)
+    val warn = btn("") {}
+    fun updWarn() { warn.text = if (Cams.warnOn) "☑ WARN ME WHEN I'M CLOSE" else "☐ WARN ME WHEN I'M CLOSE" }
+    warn.setOnClickListener { Cams.setWarn(!Cams.warnOn); updWarn() }; updWarn()
+    val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+    row.addView(warn, lp(0, WRAP, 1f))
+    row.addView(btn("DOWNLOAD NOW", MainActivity.YELLOW) { Cams.refreshNow() }, lp(WRAP, WRAP).apply { setMargins(dp(8), 0, 0, 0) })
+    v.addView(row); v.addView(status)
+    v.addView(tv("Warnings sound while NinjaWatch is scanning (START at the top).", 12f, 0xFF888888.toInt()))
+    val map = CamMapView(this)
+    v.addView(map, lp(MATCH, dp(320)).apply { setMargins(0, dp(8), 0, dp(8)) })
+    v.addView(tv("NEAREST", 14f, MainActivity.CYAN, true))
+    val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    v.addView(list)
+    v.addView(tv("\nCamera locations © OpenStreetMap contributors, ODbL", 10f, MainActivity.PURPLE))
+    fun upd() {
+        status.text = Cams.status
+        val l = Engine.location
+        map.here = l
+        val near = if (l != null) Cams.near(l, 16_000.0) else emptyList()
+        map.cams = near; map.invalidate()
+        list.removeAllViews()
+        if (l == null) list.addView(tv("Waiting for a location fix.", 13f, Color.WHITE))
+        else if (near.isEmpty()) list.addView(tv(if (Cams.cams.isEmpty()) "None downloaded yet." else "No mapped cameras within 10 miles.", 13f, Color.WHITE))
+        for (c in near.take(25)) {
+            val mi = c.dist / 1609.34
+            val t = tv(String.format(java.util.Locale.US, "%.1f mi %-3s  %s%s", mi, Sky.compass8(c.bearing), c.label(),
+                if (c.operator.isNotEmpty()) " · " + c.operator else ""), 14f, Color.WHITE).apply { setPadding(0, dp(5), 0, dp(5)) }
+            t.setOnClickListener {
+                try { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse("geo:${c.lat},${c.lon}?q=${c.lat},${c.lon}(Plate camera)"))) } catch (e: Exception) { toast("No map app") }
+            }
+            list.addView(t)
+        }
+    }
+    upd()
+    extraRefresh = { upd() }
+    Cams.onChange = { if (page == 20) upd() }
+    if (Engine.location != null && (Cams.fetchedAt == 0L)) Cams.refreshNow()
     val sc = ScrollView(this); sc.addView(v); return sc
 }
