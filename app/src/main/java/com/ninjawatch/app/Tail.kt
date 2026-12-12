@@ -210,10 +210,13 @@ object Tail {
         return POSSIBLE
     }
 
-    // Suspects, strongest first.
+    // Suspects, strongest first: copies, safe to read while scanning goes on.
     @Synchronized
     fun suspects(): List<Track> = tracks.values.filter { it.level > NONE && !known.containsKey(it.id) && !Engine.muted(it.id) }
         .sortedWith(compareByDescending<Track> { it.level }.thenByDescending { it.anchors.size }.thenByDescending { it.last })
+        .map { t -> Track(t.id).also { c -> c.label = t.label; c.src = t.src; c.first = t.first; c.last = t.last
+            c.sessions = t.sessions; c.level = t.level; c.tracker = t.tracker; c.bestRssi = t.bestRssi
+            c.anchors.addAll(t.anchors); c.windows.addAll(t.windows) } }
 
     @Synchronized
     fun clearTrack(id: String) { tracks.remove(id); dirty = true }
