@@ -35,13 +35,14 @@ import android.widget.TextView
 
 class MainActivity : Activity() {
     companion object {
-        const val BG = 0xFF0A000F.toInt()
-        const val PANEL = 0xFF1A0A2A.toInt()
-        const val CYAN = 0xFF00FFF5.toInt()
-        const val PINK = 0xFFFF2D78.toInt()
-        const val PURPLE = 0xFFB967FF.toInt()
-        const val YELLOW = 0xFFFFFB96.toInt()
-        const val GREEN = 0xFF00FF88.toInt()
+        // The colour theme's (Look): read each time a screen is built.
+        val BG: Int get() = Look.theme.bg
+        val PANEL: Int get() = Look.theme.panel
+        val CYAN: Int get() = Look.theme.cyan
+        val PINK: Int get() = Look.theme.pink
+        val PURPLE: Int get() = Look.theme.purple
+        val YELLOW: Int get() = Look.theme.yellow
+        val GREEN: Int get() = Look.theme.green
         const val REQ_PERMS = 1
         const val REQ_EXPORT_CSV = 2
         const val REQ_EXPORT_JSON = 3
@@ -192,7 +193,9 @@ class MainActivity : Activity() {
             insets
         }
         root.requestApplyInsets()
-        show(0)
+        // After a theme change the screen is rebuilt in its new colours, back on SETTINGS.
+        show(if (Engine.prefs().getBoolean("reopen_settings", false)) 4 else 0)
+        Engine.prefs().edit().putBoolean("reopen_settings", false).apply()
     }
 
     private fun buildOverlay() {
@@ -235,7 +238,7 @@ class MainActivity : Activity() {
     private fun homePage(): View {
         val land = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val v = LinearLayout(this).apply { orientation = if (land) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL; setPadding(dp(8), dp(8), dp(8), dp(8)) }
-        ninja = NinjaView(this).apply { clan = Ninjas.ALL[Engine.ninja.coerceIn(0, Ninjas.ALL.size - 1)]; pet = Engine.prefs().getBoolean("pet", true) }
+        ninja = NinjaView(this).apply { clan = Ninjas.ALL[Engine.ninja.coerceIn(0, Ninjas.ALL.size - 1)]; }
         ninja.setOnClickListener { ninja.jump(); ninja.say(idleLines.random()) }
         v.addView(ninja, if (land) lp(0, MATCH, 1f) else lp(MATCH, 0, 1.1f))
         val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(4), dp(8), dp(4)) }
@@ -538,8 +541,23 @@ class MainActivity : Activity() {
             Engine.prefs().edit().putInt("alert_style", (Engine.prefs().getInt("alert_style", 0) + 1) % 3).apply(); show(4)
             showAlert("PREVIEW", "This is how alerts will look", PINK, "Like this!")
         })
-        v.addView(CheckBox(this).apply { text = "Ninja cat pet on the home screen"; setTextColor(Color.WHITE); isChecked = Engine.prefs().getBoolean("pet", true)
-            setOnCheckedChangeListener { _, c -> Engine.prefs().edit().putBoolean("pet", c).apply() } })
+        fun pickGrid(items: List<String>, current: String, cols: Int, pick: (String) -> Unit) {
+            val g = GridLayout(this).apply { columnCount = cols }
+            for (it in items) g.addView(btn(it, if (it == current) PINK else CYAN) { pick(it) },
+                GridLayout.LayoutParams().apply { width = 0; columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f); setMargins(dp(3), dp(3), dp(3), dp(3)) })
+            v.addView(g)
+        }
+        head("THEME")
+        note("The NinjaWatch CYD's colour themes.")
+        pickGrid(Look.THEMES.map { it.name }, Look.theme.name, 4) { n ->
+            Engine.prefs().edit().putInt("theme", Look.THEMES.indexOfFirst { it.name == n }).apply()
+            Engine.prefs().edit().putBoolean("reopen_settings", true).apply(); recreate()
+        }
+        head("BACKGROUND")
+        note("Behind your ninja on HOME and the desk clock.")
+        pickGrid(Look.BACKGROUNDS, Look.background, 4) { n -> Engine.prefs().edit().putString("bg", n).apply(); show(4) }
+        head("PET")
+        pickGrid(Look.PETS, Look.pet, 3) { n -> Engine.prefs().edit().putString("pet_kind", n).apply(); show(4) }
         v.addView(CheckBox(this).apply { text = "Privacy mode: hide addresses and names on screen (for screenshots)"; setTextColor(Color.WHITE); isChecked = Engine.privacy
             setOnCheckedChangeListener { _, c -> Engine.privacy = c } })
 

@@ -161,6 +161,7 @@ object Engine {
         changed()
     }
     fun prefs(): SharedPreferences = prefs
+    fun ready() = ::prefs.isInitialized
     var privacy: Boolean
         get() = prefs.getBoolean("privacy", false)
         set(v) { prefs.edit().putBoolean("privacy", v).apply(); changed() }

@@ -60,6 +60,7 @@ class NinjaView(ctx: Context) : View(ctx) {
         val jt = (now - jumpAt) / 600f
         val jump = if (jt in 0f..1f) -sin(jt * Math.PI).toFloat() * 10f * s else 0f
         val hy = ground - 60 * s + jump + breathe            // top of the hood
+        Look.drawBackground(cv, w, h, now, resources.displayMetrics.density)
         ink.strokeWidth = max(2f, s * 0.9f)
 
         // Shadow.
@@ -175,8 +176,10 @@ class NinjaView(ctx: Context) : View(ctx) {
         val m = Path().apply { moveTo(cx, hy + 2.6f * s); lineTo(cx + 1.6f * s, hy + 4 * s); lineTo(cx, hy + 5.4f * s); lineTo(cx - 1.6f * s, hy + 4 * s); close() }
         p.color = suit; cv.drawPath(m, p)
 
-        // The ninja cat: patrols the floor beside him.
-        if (pet) cat(cv, cx, ground, s, now)
+        // The pet: the ninja cat patrols the floor; the others are Look's.
+        val kind = Look.pet
+        if (kind == "NINJA CAT") cat(cv, cx, ground, s, now)
+        else if (kind != "OFF") Look.drawPet(cv, kind, cx, ground, s, now, clan.band, cx + 6 * s)
 
         // The speech bubble.
         val ln = line
@@ -184,7 +187,6 @@ class NinjaView(ctx: Context) : View(ctx) {
         postInvalidateOnAnimation()
     }
 
-    var pet = true
 
     private fun cat(cv: Canvas, cx: Float, ground: Float, s: Float, now: Long) {
         val t = now / 4000.0
