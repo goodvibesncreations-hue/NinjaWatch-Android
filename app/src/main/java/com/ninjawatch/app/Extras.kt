@@ -271,7 +271,7 @@ private fun MainActivity.diaryPage(): View {
 private fun MainActivity.wardrivePage(): View {
     val v = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(16)) }
     backBar("WARDRIVE", v)
-    v.addView(tv("Logs every WiFi network and Bluetooth device heard, with where, in WiGLE's format: put them on the public map at wigle.net. Needs a location fix.", 13f, 0xFFBBBBBB.toInt()).apply { setPadding(0, dp(6), 0, dp(6)) })
+    v.addView(tv("Logs every WiFi network and Bluetooth device heard, with where, in WiGLE's format: put them on the public map at wigle.net, or score them in the WDGoWars game. Needs a location fix.", 13f, 0xFFBBBBBB.toInt()).apply { setPadding(0, dp(6), 0, dp(6)) })
     val status = tv("", 14f, MainActivity.GREEN)
     val toggle = btn("") {}
     fun upd() {
@@ -299,12 +299,54 @@ private fun MainActivity.wardrivePage(): View {
         keep()
         toast(if (name.text.isNotBlank() && token.text.isNotBlank()) "WiGLE key saved" else "Fill in both the API name and the token")
     })
+    v.addView(tv("\nWDGOWARS GAME (wdgwars.pl → profile → Generate API key)", 14f, MainActivity.CYAN, true))
+    v.addView(tv("The real-world wardriving game: your finds score for you and your gang. Uses the same files as WiGLE.", 12f, 0xFFBBBBBB.toInt()))
+    val wkey = EditText(this).apply { hint = "WDGoWars API key"; setText(p.getString("wdg_key", "")); setTextColor(Color.WHITE); setHintTextColor(0xFF777777.toInt())
+        inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD }
+    wkey.addTextChangedListener(object : android.text.TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        override fun afterTextChanged(s: android.text.Editable?) { p.edit().putString("wdg_key", wkey.text.toString().trim()).apply() }
+    })
+    v.addView(wkey)
+    val wstat = tv(p.getString("wdg_last", "") ?: "", 13f, Color.WHITE)
+    fun showMsg(m: String) { if (resumed) AlertDialog.Builder(this).setMessage(m).setPositiveButton("OK", null).show() }
+    val wrow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+    wrow.addView(btn("TEST KEY", MainActivity.YELLOW) {
+        val k = wkey.text.toString().trim()
+        Thread { val r = Wardrive.wdgMe(k); main.post { wstat.text = r.text; if (r.ok) p.edit().putString("wdg_last", r.text).apply() } }.start()
+    })
+    wrow.addView(btn("SEND ALL NEW", MainActivity.GREEN) {
+        val k = wkey.text.toString().trim()
+        if (k.isEmpty()) { toast("Paste your WDGoWars API key first"); return@btn }
+        val today = java.text.SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+        // Every day not sent yet, plus today's (still growing: the game skips what it already has).
+        val todo = Wardrive.files().filter { it.name.contains(today) || !p.getBoolean("wdg_sent_" + it.name, false) }
+        if (todo.isEmpty()) { toast("Nothing new to send"); return@btn }
+        toast("Sending ${todo.size} file(s) to WDGoWars...")
+        Thread {
+            val before = Wardrive.wdgMe(k).badges.toSet()
+            val sb = StringBuilder()
+            for (f in todo) {
+                val m = Wardrive.wdgUpload(f, k)
+                if (m.startsWith("Sent")) p.edit().putBoolean("wdg_sent_" + f.name, true).apply()
+                sb.append(m).append("\n\n")
+            }
+            val after = Wardrive.wdgMe(k)
+            val fresh = after.badges.filter { it !in before }
+            if (fresh.isNotEmpty()) sb.append("NEW BADGE: ").append(fresh.joinToString(", ")).append("\n\n")
+            if (after.ok) sb.append(after.text)
+            main.post { if (after.ok) { wstat.text = after.text; p.edit().putString("wdg_last", after.text).apply() }; showMsg(sb.toString().trim()) }
+        }.start()
+    }, lp(WRAP, WRAP).apply { setMargins(dp(6), 0, 0, 0) })
+    v.addView(wrow); v.addView(wstat)
+
     v.addView(tv("\nFILES", 14f, MainActivity.CYAN, true))
     for (f in Wardrive.files().take(14)) {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val lines = try { f.useLines { it.count() } - 2 } catch (e: Exception) { 0 }
-        row.addView(tv("${f.name}\n$lines rows", 13f, Color.WHITE), lp(0, WRAP, 1f))
-        row.addView(btn("UPLOAD") {
+        row.addView(tv("${f.name}\n$lines rows" + (if (p.getBoolean("wdg_sent_" + f.name, false)) " · in WDGoWars" else ""), 13f, Color.WHITE), lp(0, WRAP, 1f))
+        row.addView(btn("WIGLE") {
             val n = name.text.toString().trim(); val t = token.text.toString().trim()
             if (n.isEmpty() || t.isEmpty()) { toast("Fill in your WiGLE API name and token"); return@btn }
             p.edit().putString("wigle_name", n).putString("wigle_token", t).apply()

@@ -90,4 +90,65 @@ object Wardrive {
             }
         } catch (e: Exception) { "Couldn't reach WiGLE: ${e.message}" }
     }
+
+    // ---- WDGoWars (wdgwars.pl): the wardriving game ------------------------------------
+    // Same WiGLE 1.6 files; the key comes from wdgwars.pl/profile, "Generate API key".
+    // Endpoints as the game's own Pineapple Pager payload uses them:
+    //   GET  /api/me          X-API-Key   who you are, your counts, gang, badges
+    //   POST /api/upload-csv  X-API-Key   multipart field "file"
+    private const val WDG = "https://wdgwars.pl/api"
+
+    class WdgMe(val ok: Boolean, val text: String, val badges: List<String>)
+
+    fun wdgMe(key: String): WdgMe {
+        if (key.isBlank()) return WdgMe(false, "Paste your WDGoWars API key first.", emptyList())
+        return try {
+            val c = URL("$WDG/me").openConnection() as HttpURLConnection
+            c.connectTimeout = 15000; c.readTimeout = 20000
+            c.setRequestProperty("X-API-Key", key); c.setRequestProperty("User-Agent", "NinjaWatch-Android")
+            val code = c.responseCode
+            val body = (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+            if (code == 401 || code == 403) return WdgMe(false, "WDGoWars refused that key. Generate a new one at wdgwars.pl/profile.", emptyList())
+            if (code !in 200..299) return WdgMe(false, "WDGoWars answered $code.", emptyList())
+            val o = org.json.JSONObject(body)
+            val badges = ArrayList<String>()
+            o.optJSONArray("badges")?.let { for (i in 0 until it.length()) badges.add(it.optString(i)) }
+            val text = "Signed in as ${o.optString("username", "?")}" + (o.optString("gang").takeIf { it.isNotEmpty() }?.let { " · gang $it" } ?: "") +
+                "\nWiFi ${o.optInt("wifi")} · Bluetooth ${o.optInt("ble")}" +
+                (if (o.has("aircraft")) " · aircraft ${o.optInt("aircraft")}" else "") +
+                (if (o.has("total")) " · total ${o.optInt("total")}" else "") +
+                (if (badges.isNotEmpty()) "\nBadges: " + badges.joinToString(", ") else "")
+            WdgMe(true, text, badges)
+        } catch (e: Exception) { WdgMe(false, "Couldn't reach WDGoWars: ${e.message}", emptyList()) }
+    }
+
+    fun wdgUpload(f: File, key: String): String {
+        val boundary = "----ninjawatch" + System.currentTimeMillis()
+        return try {
+            val c = URL("$WDG/upload-csv").openConnection() as HttpURLConnection
+            c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 15000; c.readTimeout = 120000
+            c.setRequestProperty("X-API-Key", key); c.setRequestProperty("User-Agent", "NinjaWatch-Android")
+            c.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            c.outputStream.use { o ->
+                o.write("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"${f.name}\"\r\nContent-Type: text/csv\r\n\r\n".toByteArray())
+                o.write(f.readBytes())
+                o.write("\r\n--$boundary--\r\n".toByteArray())
+            }
+            val code = c.responseCode
+            val body = (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+            c.disconnect()
+            when {
+                code == 401 || code == 403 -> "WDGoWars refused the key. Generate a new one at wdgwars.pl/profile."
+                code == 413 -> "${f.name} is too big for one upload."
+                code == 429 -> "WDGoWars says slow down: try again in a few minutes."
+                code in 200..299 -> {
+                    val o = try { org.json.JSONObject(body) } catch (e: Exception) { org.json.JSONObject() }
+                    val bits = listOf("imported", "captured", "updated", "duplicates", "no_gps", "bad_rows", "cooldown")
+                        .filter { o.optInt(it, 0) != 0 }.joinToString("  ") { "${it.replace('_', ' ')} ${o.optInt(it)}" }
+                    "Sent ${f.name} to WDGoWars." + (if (bits.isNotEmpty()) "\n$bits" else "")
+                }
+                else -> "WDGoWars answered $code: ${body.take(120)}"
+            }
+        } catch (e: Exception) { "Couldn't reach WDGoWars: ${e.message}" }
+    }
 }
