@@ -346,6 +346,16 @@ private fun MainActivity.wardrivePage(): View {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val lines = try { f.useLines { it.count() } - 2 } catch (e: Exception) { 0 }
         row.addView(tv("${f.name}\n$lines rows" + (if (p.getBoolean("wdg_sent_" + f.name, false)) " · in WDGoWars" else ""), 13f, Color.WHITE), lp(0, WRAP, 1f))
+        row.addView(btn("GAME", MainActivity.GREEN) {
+            val k = p.getString("wdg_key", "")?.trim() ?: ""
+            if (k.isEmpty()) { toast("Paste your WDGoWars API key first"); return@btn }
+            toast("Sending ${f.name} to WDGoWars...")
+            Thread {
+                val m = Wardrive.wdgUpload(f, k)
+                if (m.startsWith("Sent")) p.edit().putBoolean("wdg_sent_" + f.name, true).apply()
+                main.post { if (resumed) AlertDialog.Builder(this).setMessage(m).setPositiveButton("OK", null).show() }
+            }.start()
+        }, lp(WRAP, WRAP).apply { setMargins(0, 0, dp(6), 0) })
         row.addView(btn("WIGLE") {
             val n = name.text.toString().trim(); val t = token.text.toString().trim()
             if (n.isEmpty() || t.isEmpty()) { toast("Fill in your WiGLE API name and token"); return@btn }
