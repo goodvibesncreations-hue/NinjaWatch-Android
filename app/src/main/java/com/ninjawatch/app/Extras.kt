@@ -354,9 +354,14 @@ private fun MainActivity.wardrivePage(): View {
             Thread { val msg = Wardrive.upload(f, n, t); main.post { if (resumed) AlertDialog.Builder(this).setMessage(msg).setPositiveButton("OK", null).show() } }.start()
         })
         row.addView(btn("SHARE") {
+            // As a file, not text: a busy day's file is past what Android lets an intent carry.
+            val uri = FilesProvider.uriFor(f)
             val i = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/csv")
-                .putExtra(android.content.Intent.EXTRA_TEXT, f.readText()).putExtra(android.content.Intent.EXTRA_SUBJECT, f.name)
-            try { startActivity(android.content.Intent.createChooser(i, f.name)) } catch (e: Exception) { toast("Nothing to share with") }
+                .putExtra(android.content.Intent.EXTRA_STREAM, uri).putExtra(android.content.Intent.EXTRA_SUBJECT, f.name)
+                .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            i.clipData = android.content.ClipData.newRawUri(f.name, uri)
+            try { startActivity(android.content.Intent.createChooser(i, f.name).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+            catch (e: Exception) { toast("Couldn't share: ${e.javaClass.simpleName}") }
         }, lp(WRAP, WRAP).apply { setMargins(dp(6), 0, 0, 0) })
         v.addView(row, lp(MATCH, WRAP).apply { setMargins(0, dp(4), 0, dp(4)) })
     }

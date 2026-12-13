@@ -49,5 +49,10 @@
             android:name=".ScanService"
             android:exported="false"
             android:foregroundServiceType="location|connectedDevice" />
+        <provider
+            android:name=".FilesProvider"
+            android:authorities="com.ninjawatch.app.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

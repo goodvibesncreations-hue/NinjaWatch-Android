@@ -113,7 +113,7 @@ object Wardrive {
             val o = org.json.JSONObject(body)
             val badges = ArrayList<String>()
             o.optJSONArray("badges")?.let { for (i in 0 until it.length()) badges.add(it.optString(i)) }
-            val text = "Signed in as ${o.optString("username", "?")}" + (o.optString("gang").takeIf { it.isNotEmpty() }?.let { " · gang $it" } ?: "") +
+            val text = "Signed in as ${if (o.isNull("username")) "?" else o.optString("username", "?")}" + (if (o.isNull("gang") || o.optString("gang").isEmpty()) " · no gang yet" else " · gang ${o.optString("gang")}") +
                 "\nWiFi ${o.optInt("wifi")} · Bluetooth ${o.optInt("ble")}" +
                 (if (o.has("aircraft")) " · aircraft ${o.optInt("aircraft")}" else "") +
                 (if (o.has("total")) " · total ${o.optInt("total")}" else "") +
