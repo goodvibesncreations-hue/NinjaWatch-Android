@@ -51,7 +51,7 @@ object Sdr {
         get() = Engine.prefs().getFloat("sdr_tire_mhz", 315f)
         set(v) { Engine.prefs().edit().putFloat("sdr_tire_mhz", v).apply(); stopDecoder(); switchAt = 0; if (tuned == Mode.TIRES) tuned = null }
 
-    fun planesLive() = connected && mode != Mode.TIRES
+    fun planesLive() = (connected && mode != Mode.TIRES) || PiLink.planesLive()
 
     // ---- connecting through the driver app -----------------------------------------
     fun start(a: Activity) {
@@ -189,8 +189,13 @@ object Sdr {
     }
 
     private fun readDecoder(i: InputStream) {
-        i.bufferedReader().forEachLine { line ->
-            val j = try { JSONObject(line) } catch (e: Exception) { return@forEachLine }
+        i.bufferedReader().forEachLine { line -> rtl433Line(line) }
+    }
+
+    // One rtl_433 JSON line, from the stick here or from the NinjaWatch Pi.
+    fun rtl433Line(line: String) {
+        run {
+            val j = try { JSONObject(line) } catch (e: Exception) { return }
             val model = j.optString("model", "device")
             val id = j.opt("id")?.toString() ?: ""
             val rssi = j.optDouble("rssi", -60.0).toInt()

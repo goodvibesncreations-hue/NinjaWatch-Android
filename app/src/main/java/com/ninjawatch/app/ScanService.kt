@@ -110,6 +110,7 @@ class ScanService : Service() {
         main.post(cycle)
         Squad.onMessage = { from, text -> notifyAlert("💬 $from", text, 0xFF01CDFE.toInt()) }
         Squad.start()
+        PiLink.start(this)
         Tail.onAlert = { h, sub ->
             notifyAlert("👣 $h", sub, 0xFFFF71CE.toInt())
             if (Squad.on && Squad.sendAlerts) Squad.send("TAIL " + sub, log = false)
@@ -132,7 +133,7 @@ class ScanService : Service() {
         stopBle()
         if (receiversOn) { try { unregisterReceiver(receiver) } catch (e: Exception) { } ; receiversOn = false }
         Locator.stop()
-        Squad.stop(); Squad.onMessage = null; Cams.onWarn = null; Tail.onAlert = null
+        PiLink.stop(); Squad.stop(); Squad.onMessage = null; Cams.onWarn = null; Tail.onAlert = null
         Tail.save(); Trail.save()
         Sky.stop(); Sky.onAlert = null
         Engine.changed()

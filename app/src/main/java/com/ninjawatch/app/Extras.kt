@@ -36,6 +36,7 @@ fun MainActivity.morePage(): View {
         Triple("MAP", 21, "Street map: your route, catches, cameras, tails"),
         Triple("TAIL CHECK", 22, "Anything that keeps turning up where you go"),
         Triple("HOME ZONES", 23, "Quiet your own and your neighbours' devices"),
+        Triple("PI LINK", 24, "Tire sensors and planes from your NinjaWatch Pi"),
     )
     for ((name, id, about) in items) {
         val b = btn("$name\n$about", if (id == 11) MainActivity.PINK else MainActivity.CYAN) {
@@ -63,6 +64,7 @@ fun MainActivity.extraPage(id: Int): View = when (id) {
     21 -> mapPage()
     22 -> tailPage()
     23 -> zonesPage()
+    24 -> piPage()
     else -> morePage()
 }
 
@@ -778,4 +780,69 @@ internal fun MainActivity.reportCamera(d: Det) {
             catch (e: Exception) { try { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://deflock.org"))) } catch (e2: Exception) { } }
         }
         .setNegativeButton("CANCEL", null).show()
+}
+
+// ---- PI LINK: the NinjaWatch Pi over Bluetooth -----------------------------------------------
+private fun MainActivity.piPage(): View {
+    val v = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(16)) }
+    backBar("PI LINK", v)
+    val grey = 0xFFBBBBBB.toInt()
+    v.addView(tv("Your Pi Zero 2 W with the SDR stick: it decodes tire sensors and planes, logs everything to its SD card, and sends it here over Bluetooth (about 30 ft). They show in LOG, the SAME CAR alerts and the SKY radar, as if the stick were plugged in here.", 13f, grey).apply { setPadding(0, dp(6), 0, dp(6)) })
+    val conn = btn("") {}
+    val status = tv("", 15f, MainActivity.GREEN, true)
+    v.addView(conn); v.addView(status)
+
+    v.addView(tv("\nLIVE", 14f, MainActivity.CYAN, true))
+    val hud = tv("", 14f, Color.WHITE)
+    v.addView(hud)
+
+    v.addView(tv("\nLISTEN FOR", 14f, MainActivity.CYAN, true))
+    val modes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+    val modeBtns = Sdr.Mode.values().map { m -> btn(m.label) { Sdr.mode = m; PiLink.sendSettings(); show(24) }.also { modes.addView(it, lp(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) }) } to m }
+    v.addView(modes)
+    v.addView(tv("BOTH takes turns: planes 30 seconds, tires 60. A second SDR stick isn't used yet.", 12f, grey))
+    val freqs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+    for (f in listOf(315f, 433.92f)) freqs.addView(btn("$f MHz", if (Sdr.tireMHz == f) MainActivity.PINK else MainActivity.CYAN) { Sdr.tireMHz = f; PiLink.sendSettings(); show(24) },
+        lp(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+    v.addView(freqs)
+    v.addView(tv("315 MHz for most US cars, 433.92 MHz for European and many Asian ones.", 12f, grey))
+
+    v.addView(tv("\nTIRE SENSORS JUST HEARD", 14f, MainActivity.CYAN, true))
+    val list = tv("", 13f, Color.WHITE)
+    v.addView(list)
+
+    v.addView(tv("\nSETTING UP THE PI", 14f, MainActivity.CYAN, true))
+    v.addView(tv("1. Flash Raspberry Pi OS Lite (64-bit) to the SD card with Raspberry Pi Imager. In its settings, turn on SSH and enter your home WiFi.\n" +
+        "2. Plug the SDR stick into the Pi's USB hub (the port marked USB, not PWR IN). Power it up and wait 2 minutes.\n" +
+        "3. From a computer or phone SSH app, log in to the Pi and run:\n" +
+        "curl -fsSL https://raw.githubusercontent.com/goodvibesncreations-hue/NinjaWatch-Android/main/pi/install.sh | sudo bash\n" +
+        "4. When it says Done, tap CONNECT above. After that it works anywhere, no WiFi needed.", 13f, Color.WHITE))
+    v.addView(btn("COPY THE INSTALL COMMAND", MainActivity.YELLOW) {
+        val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("NinjaWatch Pi install",
+            "curl -fsSL https://raw.githubusercontent.com/goodvibesncreations-hue/NinjaWatch-Android/main/pi/install.sh | sudo bash"))
+        toast("Copied")
+    })
+    v.addView(btn("FORGET PI", 0xFF888888.toInt()) { PiLink.forget(); show(24) })
+
+    fun upd() {
+        conn.text = if (PiLink.wanted) "PI LINK: ON (tap to turn off)" else "PI LINK: OFF (tap to connect)"
+        status.text = PiLink.status
+        status.setTextColor(if (PiLink.connected) MainActivity.GREEN else MainActivity.YELLOW)
+        val planes = synchronized(Sky) { Sky.aircraft.values.count { it.local } }
+        hud.text = if (!PiLink.connected) "Not connected." else
+            PiLink.describe().ifEmpty { "Waiting for the Pi's first report..." } +
+            "\nThis session: ${PiLink.planeMsgs} plane messages ($planes aircraft on SKY) · ${PiLink.tireLines} sensor reports"
+        for ((b, m) in modeBtns) b.background = box(if (Sdr.mode == m) 0xFF3A1060.toInt() else MainActivity.PANEL, if (Sdr.mode == m) MainActivity.PINK else MainActivity.CYAN, 8)
+        list.text = synchronized(Sdr.recentTpms) { if (Sdr.recentTpms.isEmpty()) "None yet. Tire sensors mostly transmit while cars are moving." else Sdr.recentTpms.take(15).joinToString("\n") }
+    }
+    conn.setOnClickListener {
+        PiLink.setWanted(this, !PiLink.wanted)
+        if (PiLink.wanted && !Engine.scanning) toast("Tip: press START at the top so alerts work in the background")
+        upd()
+    }
+    upd()
+    extraRefresh = { upd() }
+    PiLink.onChange = { if (page == 24) upd() }
+    val sc = ScrollView(this); sc.addView(v); return sc
 }
